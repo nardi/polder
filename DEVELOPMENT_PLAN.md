@@ -4,30 +4,36 @@ This plan lists the work that is necessary to reach the goals in `README.md`. Th
 implementation comes first and must support the full array functionality. The lazy
 implementation follows and must match the eager implementation.
 
-The plan has six parts.
+The plan has nine parts.
 
 1. [Current state](#current-state) lists what exists, the defects that were found, and
    the measurements that the decisions refer to.
 2. [Design decisions](#design-decisions) contains the choices that apply to both
    implementations. Each decision has its reason and the alternatives that were
    rejected.
-3. [Eager implementation](#eager-implementation) and
+3. [Cleanup](#cleanup) contains stage 0. It moves the package to Python 3.12 and adds a
+   type check to CI before the other work starts.
+4. [Test strategy](#test-strategy) describes how the test suite grows with the new
+   functions.
+5. [Eager implementation](#eager-implementation) and
    [Lazy implementation](#lazy-implementation) contain the stages, with the
    implementation details per stage.
-4. [Lazy implementation difficulties](#lazy-implementation-difficulties) lists the
+6. [Lazy implementation difficulties](#lazy-implementation-difficulties) lists the
    operations that are hard to implement lazily, each with a suggested solution.
-5. [Indexed arrays](#indexed-arrays) describes a value array type with pending indices
+7. [Performance improvements](#performance-improvements) lists the measured improvements
+   of the existing code, and the benchmarks that show the scaling on large data sets.
+8. [Indexed arrays](#indexed-arrays) describes a value array type with pending indices
    and chunks. [Deferred implementation](#deferred-implementation) describes the third
    implementation from G6, which gives a chain of label operations to the DataFrame
    backend as one query.
-6. [Open questions](#open-questions) lists the choices that need a decision from the
+9. [Open questions](#open-questions) lists the choices that need a decision from the
    maintainer.
 
 Statements about current behavior were checked with an experiment against commit
 `2195794`, with Narwhals 2.18.1 and Polars. A statement about pandas, PyArrow, DuckDB or
 `array-api-strict` was checked with that package installed next to the `dev` dependency
-group. A code block in this plan is a sketch that shows a structure. It is not final
-code.
+group. The type checker results were measured with ty 0.0.109. A code block in this plan
+is a sketch that shows a structure. It is not final code.
 
 ## Goals from the README
 
@@ -94,6 +100,16 @@ Defects in the eager implementation:
   guarantees the row order of a join with its `maintain_order` argument, and Narwhals
   has no such argument. A left join of 2 000 000 shuffled rows kept the left order with
   the in-memory engine, and returned another order with the streaming engine.
+- **D18.** An integer array index that is a JAX array raises `TypeError` with the
+  message "cannot select rows using key of type 'jaxlib.\_jax.ArrayImpl'". The label
+  frame is indexed with the array, and Narwhals does not accept a JAX array. Under
+  `jax.jit`, a traced index array raises the same error. A NumPy index array works, also
+  under `jax.jit`.
+- **D19.** Under `jax.jit`, a call with an argument that has a new `Labels` object
+  compares the label frames with `narwhals_df_equals`, which joins the frames. The
+  result of a jitted function has a new `Labels` object, so a chain of jitted calls runs
+  this join at each call. See
+  [Label comparison under JIT compilation](#label-comparison-under-jit-compilation).
 
 Defects in the lazy implementation:
 
@@ -309,7 +325,7 @@ rule per function category.
 | Contraction      | `matmul`, `tensordot`, `vecdot`                                                  | The contracted axes are aligned and removed. The other label frames are kept in order.     |
 | Shape change     | `diff`                                                                           | See [Shape changes](#shape-changes).                                                       |
 | Sort             | `sort`, `argsort`                                                                | See [Sort functions](#sort-functions).                                                     |
-| Shape from data  | Boolean mask index, `nonzero`, `unique_*`                                        | See [Shapes from data](#shapes-from-data).                                                 |
+| Value-dependent  | Boolean mask from values, `nonzero`, `unique_*`                                  | Not supported. See [Shapes that depend on values](#shapes-that-depend-on-values).          |
 | Creation         | `zeros_like`, `ones_like`, `full_like`, `empty_like`                             | The labels of the input array                                                              |
 | Conversion       | `astype`, `__bool__`, `__int__`, `__float__`, `__complex__`, `__index__`         | Unchanged. The scalar conversions need a zero-dimensional array.                           |
 
@@ -340,35 +356,56 @@ they are concatenated with `concat` before the difference.
 
 ### Sort functions
 
-`sort` along an axis of a one-dimensional array reorders the label frame with the
-values. In an array with more dimensions, each lane has its own order, so the labels of
-the sorted axis have no meaning afterwards. The proposed rule replaces the label frame
-of that axis with a frame that has one integer column, named by a `rank_column` argument
-with the default `"rank"`. `argsort` uses the same rule for its labels.
+In an array with more than one dimension, each lane of the sorted axis has its own
+order, so the labels of that axis have no meaning afterwards. In a one-dimensional
+array, the order of the labels would depend on the values, which the rule in
+[Shapes that depend on values](#shapes-that-depend-on-values) does not allow. The
+proposed rule therefore replaces the label frame of the sorted axis with a frame that
+has one integer column, for each number of dimensions. A `rank_column` argument names
+the column, with the default `"rank"`. `argsort` uses the same rule for its labels.
 
 The rank column makes the result a normal labeled array, so `sorted_array[{"rank": 0}]`
 returns the minimum per lane with the labels of all other axes. The rejected alternative
-is an unlabeled axis, which is only allowed for size 1 in the current data model.
+is an unlabeled axis, which is only allowed for size 1 in the current data model. A user
+who needs the original labels in sorted order calls `argsort` outside of `jax.jit`, and
+uses its values as a NumPy index array.
 
-### Shapes from data
+### Shapes that depend on values
 
-1. A boolean mask with one dimension filters one axis and its label frame. The mask is a
-   frame-labeled array, and it is aligned with that axis first.
-2. A boolean mask with the full shape of the array first applies `unpivot` to all axes,
-   and then filters the merged axis. The result has one dimension, and its label frame
-   contains the columns of all axes. This is the labeled form of the NumPy result, which
-   is also one-dimensional.
-3. `nonzero` returns integer arrays in the array API. A polder function `nonzero_labels`
-   returns the label rows of the nonzero entries as one frame, which is the result that
-   a user of labels needs.
-4. `unique_values` returns a bare value array, because the unique values have no labels.
-   `unique_counts`, `unique_inverse` and `unique_all` are left out until a use case
-   exists.
+No function returns an array whose shape or labels depend on the values of an array. The
+shape and the labels of a result can depend on the labels, the shapes and the arguments
+of the call. The rule applies to all implementations, so that each implementation has
+the same functions.
 
-Under `jax.jit`, the shape of these results is not known at trace time. These functions
-therefore only work on eager JAX arrays outside of a traced function. The other eager
-operations work under `jax.jit` and `jax.grad`, which was tested for a binary operation
-and for an index with a mapping.
+The reason is `jax.jit`. Under `jax.jit`, the label frames are static metadata and the
+values are traced, so the shape of each result must follow from the metadata. With this
+rule, each function works on eager JAX arrays inside a traced function. The existing
+eager operations work under `jax.jit` and `jax.grad`, which was tested for a binary
+operation and for an index with a mapping.
+
+A shape that depends on labels is allowed, because the labels are known during tracing.
+An index with a label expression, such as `array[nw.col("year") > 2020]`, filters the
+label frame during tracing and gathers the values with the positions of the selected
+rows.
+
+The rule removes the following functions.
+
+| Function                                                                  | Alternative                                                                               |
+| ------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| Index with a boolean mask that is a frame-labeled array or a traced array | `where`, which keeps the shape, or a label expression when the condition is on the labels |
+| Index with a boolean mask that has the full shape of the array            | `where`, or `unpivot` followed by an index with a NumPy mask, outside of `jax.jit`        |
+| `nonzero`                                                                 | `where`, or `nonzero` on `array.values()` outside of `jax.jit`                            |
+| `unique_values`, `unique_counts`, `unique_inverse`, `unique_all`          | The same function on `array.values()`                                                     |
+
+An index array is an argument, so it can select labels. An integer or boolean index that
+is a NumPy array is concrete during tracing, so the selected label rows are known. A
+boolean index is converted to integer positions with `np.flatnonzero`. A JAX index array
+is converted with `np.asarray` when it is concrete. A traced index array raises
+`TypeError`, because the labels of the result would depend on it. This corrects D18.
+
+`equals` and the scalar conversions return Python values, so they need concrete values.
+Under `jax.jit`, they raise the JAX error for a traced array, as `bool` of a traced JAX
+array does.
 
 ### Functions without labels
 
@@ -447,6 +484,231 @@ Each class has a standard base class, so existing code that catches `ValueError`
 The bare `Exception` and `KeyError` in `eager/align.py`, `lazy/align.py` and
 `eager/array.py` are replaced.
 
+## Cleanup
+
+### Python version
+
+The package requires Python 3.11, and CI tests Python 3.11, 3.12 and 3.13. Stage 0
+changes `requires-python` to `>=3.12`, `.python-version` to 3.12, and the CI matrix to
+3.12 and 3.13. There are two reasons.
+
+1. `types-array-api` 1.3.0 requires Python 3.12. For Python 3.11, the lock file contains
+   version 1.1.4. `polder/eager/value_array.py` therefore imports `array_api._2024_12`
+   only under `TYPE_CHECKING`, and defines placeholder protocols otherwise.
+2. Python 3.12 has the type parameter syntax of PEP 695 and the `type` statement. The
+   package imports `typing_extensions` only for `TypeAliasType`, in
+   `protocols/array.py`, `eager/pivot.py` and `eager/value_array.py`. The `type`
+   statement replaces `TypeAliasType`, so the `typing-extensions` dependency is removed.
+
+All generic classes and functions use the PEP 695 syntax, and the `TypeVar` definitions
+at module level are removed. With PEP 695, the type checker infers the variance of a
+type parameter.
+
+### Type checker
+
+`ty check` on `src` and `tests` reports 387 diagnostics.
+
+| Rule                           | Count |
+| ------------------------------ | ----- |
+| `invalid-attribute-access`     | 216   |
+| `not-callable`                 | 105   |
+| `unused-type-ignore-comment`   | 36    |
+| `incompatible-method-override` | 10    |
+| `invalid-argument-type`        | 8     |
+| `not-subscriptable`            | 3     |
+| `invalid-explicit-return`      | 3     |
+| `inconsistent-mro`             | 3     |
+| `redundant-cast`               | 2     |
+| `invalid-generic-class`        | 1     |
+
+Of these, 276 diagnostics are in `tests/eager/test_binary.py`. Two changes in a copy of
+the repository removed all diagnostics except 59.
+
+1. The protocol declares `values` as `Descriptor[Self, ValuesIndexer[ValueArrayType]]`.
+   ty does not resolve this descriptor, so each `array.values()` and `array.values[...]`
+   gives an `invalid-attribute-access` or a `not-callable` diagnostic. A property that
+   returns `ValuesIndexer[ValueArrayType]` supports both forms and has no diagnostic.
+2. `AlignmentResults` in `eager/align.py` and `lazy/align.py`, and `ArrayAttributes` in
+   `lazy/pivot.py`, have the bases `Generic` and `NamedTuple`, which gives an
+   inconsistent MRO. The PEP 695 form
+   `class AlignmentResults[FrameT: nw.DataFrame[Any]](NamedTuple)` works at runtime on
+   Python 3.12, and ty reports no diagnostic.
+
+The remaining diagnostics get the following corrections.
+
+1. The constrained type variable `FrameT` of Narwhals does not accept the frame types of
+   polder, which gives `invalid-argument-type`. polder uses its own type parameters with
+   a bound.
+2. `LabelFrameType` is covariant, and it is the type of an argument of
+   `from_values_and_labels`, which gives `invalid-generic-class`. With PEP 695, ty
+   infers the variance. A frozen dataclass of this form, with a `Protocol` base and a
+   class method that returns `Self`, had no diagnostic.
+3. The classes `NumpyArray` and `JaxArray` give most of the
+   `incompatible-method-override` diagnostics. They are removed, see
+   [Value array types](#value-array-types).
+4. The `# type: ignore` comments and `cast` calls that ty reports as unused are removed.
+
+ty is pinned to one version in the `dev` dependency group, because ty has no stable
+release and a new version can add diagnostics. `pyproject.toml` gets a `[tool.ty]`
+section with the Python version and the source paths. The CI workflow gets one step
+`uv run ty check --error-on-warning src tests`, which fails on each diagnostic. The step
+runs with Python 3.12 only, because the code has no part that depends on the Python
+version.
+
+### Value array types
+
+`polder/eager/value_array.py` uses `Array` and `ArrayNamespace` from `types-array-api`.
+The overloads of `from_values_and_labels` select between `NumpyArray` and `JaxArray`,
+which are subclasses of `np.ndarray` or the JAX array and of `Array`. These classes
+exist only for the type checker. A general overload with `Array[Any, Any]` is not
+possible, because NumPy, JAX and `array-api-strict` arrays do not satisfy that protocol
+under ty.
+
+The proposal is a small protocol in `polder/protocols/value_array.py` with only the
+members that polder uses. NumPy, JAX and `array-api-strict` arrays satisfy this protocol
+under ty.
+
+```python
+class ValueArray(Protocol):
+    @property
+    def shape(self) -> tuple[int | None, ...]: ...
+    @property
+    def ndim(self) -> int: ...
+    @property
+    def dtype(self) -> Any: ...
+    def __array_namespace__(self, /, *, api_version: Any = None) -> Any: ...
+    def __getitem__(self, key: Any, /) -> Self: ...
+    def __add__(self, other: Any, /) -> Any: ...
+```
+
+`api_version` has the type `Any`, because NumPy declares the argument with a `Literal`
+type, and NumPy arrays do not satisfy a protocol with `str | None`. The other operators
+are added in the same form.
+
+`EagerFrameLabeledArray` gets a type parameter with the bound `ValueArray`, and
+`from_values_and_labels` gets one signature for all arrays.
+
+```python
+def from_values_and_labels[ArrayT: ValueArray](
+    values: ArrayT, labels: Sequence[LabelFrame | None], ...
+) -> EagerFrameLabeledArray[ArrayT]: ...
+```
+
+A function of this form returned the type `ndarray` for a NumPy argument and `Array` for
+a JAX argument under ty. The overloads, `NumpyArray`, `JaxArray` and the runtime
+dependency on `types-array-api` are removed.
+
+The protocol gives no types to the namespace functions, because `__array_namespace__`
+returns `Any`. A second protocol `ValueNamespace[ArrayT]` declares the namespace
+functions that polder calls, such as `take`, `concat` and `where`, with `ArrayT` as the
+type of the arrays. A function `namespace_of(values: ArrayT) -> ValueNamespace[ArrayT]`
+calls `array_api_compat.array_namespace` and contains the only `cast` of the package.
+Each stage adds the namespace functions that it uses. ty does not check the `cast`, so
+only the tests find a namespace function whose signature differs from the protocol.
+
+### Stage 0: cleanup
+
+1. Change the Python version, the CI matrix and the lock file to Python 3.12.
+2. Change all generics and type aliases to the PEP 695 syntax, and remove
+   `typing-extensions`.
+3. Add `ValueArray`, `ValueNamespace` and `namespace_of`, and give
+   `from_values_and_labels` one generic signature. Remove `NumpyArray`, `JaxArray` and
+   the `types-array-api` dependency.
+4. Change `values` to a property and correct the remaining diagnostics.
+5. Add ty to the `dev` dependency group, and add the ty step to CI.
+
+**Tests.** The existing tests must pass without a change to their logic. A new directory
+`tests/typing` contains files with `assert_type` calls for the public functions, such as
+the type of `from_values_and_labels` for a NumPy and a JAX array, and the type of
+`array.values()`. ty checks these files in CI. pytest also runs them, so that each file
+is valid at runtime. Each later stage adds `assert_type` calls for its functions.
+
+## Test strategy
+
+The test suite has 407 passing and 55 skipped tests, which run in 9.2 s. The eager tests
+compare with NumPy on the bare values. The tests in `tests/operations` run on both
+implementations through the `implementation` fixture. `value_array_type` selects NumPy
+or JAX, and `shuffle_labels` returns the same labels in another order. The plan adds
+about 100 functions, so a test file with separate cases for each function does not
+scale. The additions below keep the coverage complete with less code per function.
+
+### Case table
+
+A module `tests/operations/cases.py` contains one entry for each public function. An
+entry has the function, the shapes and label columns of the inputs, the arguments, the
+NumPy reference function, and the expected label rule. Shared test functions run each
+entry of the table.
+
+1. The reference test compares the values with the NumPy reference on the bare values,
+   for each `value_array_type`. It compares the labels with the label rule.
+2. The shuffle test calls the function with inputs from `shuffle_labels`. The result
+   must be equal to the reference result after alignment.
+3. The `jax.jit` test calls the function under `jax.jit` and compares the result with
+   the result without `jax.jit`. A second call with new arrays with equal labels must
+   not trace the function again, which a counter in the traced function shows.
+4. The lazy test compares the lazy result with the eager result, as in
+   [Lazy test method](#lazy-test-method).
+5. The deferred test compares the deferred result with the eager result, from stage 13.
+
+The inputs of each entry include a zero-dimensional array when the function accepts one,
+an axis of size 0, and an unlabeled axis of size 1. A label rule that is correct for
+other shapes can fail for these shapes.
+
+A completeness test compares the table with `polder.__all__`. Each public function must
+have an entry, or a place in an exclusion list with a reason. The `jax.jit` test has no
+exclusion list, because of the rule in
+[Shapes that depend on values](#shapes-that-depend-on-values). `equals` and the scalar
+conversions have a separate test, which checks that they raise the JAX error under
+`jax.jit`. The lazy exclusion list replaces `_LAZY_UNSUPPORTED`. At the end of stage 10,
+it contains only the functions from
+[Functions without labels](#functions-without-labels).
+
+### Property tests
+
+Hypothesis is added to the `dev` dependency group. Its strategies generate label frames
+with unique rows, with integer and string columns, and value arrays of the matching
+shape. The tests check five properties.
+
+1. An elementwise function returns the same result after alignment when the labels of an
+   operand are shuffled.
+2. `unpivot` after `pivot` returns the input array, for each selection of pivot columns.
+3. `concat` followed by slices at the input sizes returns the input arrays.
+4. `permute_dims` followed by the inverse permutation returns the input array.
+5. A reduction with `keepdims=True` broadcasts in a binary operation with its input.
+
+A Hypothesis profile for CI limits the number of examples per test.
+
+### Error and regression tests
+
+Each error class from [Error types](#error-types) gets a test for each place that raises
+it. Each defect from D1 to D19 gets a regression test, with the defect identifier in the
+test name.
+
+### Structural tests
+
+A test for a cost property counts operations, and does not measure time. A time limit
+gives random failures on a shared CI machine. A fixture patches a function, such as the
+join of the frame type, and counts its calls. Examples:
+
+1. `x + x`, and `x + y` with equal labels, run no join. An operand with shuffled labels
+   runs one join per axis.
+2. A chain of `jax.jit` calls compares no label frames with a join.
+3. The lazy `values()` collects the value frame one time.
+4. A deferred chain collects one time for each call of `values()`.
+5. Under `jax.jit`, a chain of index operations on an `IndexedArray` gives one gather
+   per leaf in the jaxpr.
+
+### Backend matrix
+
+The `frame_backend` fixture from [Lazy test method](#lazy-test-method) also runs the
+eager case table with Polars, pandas and PyArrow label frames, because the eager label
+operations also use Narwhals.
+
+### Documentation tests
+
+pytest-markdown-docs runs the code blocks of the documentation pages. Each stage adds
+examples to the user guide, so these examples are tested as well.
+
 ## Eager implementation
 
 Each stage is one or a few pull requests. Each stage also updates the user guide and the
@@ -460,8 +722,8 @@ Each new function gets a test against the same NumPy function on the bare values
 tuple of frames.
 
 Each function with a label rule gets a test with shuffled labels from `shuffle_labels`,
-to show that the rule holds after alignment. The functions that keep the shape get one
-test under `jax.jit`.
+to show that the rule holds after alignment. Each function also gets a test under
+`jax.jit`. The [case table](#case-table) runs these tests.
 
 ### Stage 1: defects and backend independence
 
@@ -486,10 +748,14 @@ def index_axis(xp, values, axis, index):
 result with `xp.reshape`.
 
 **`__getitem__`.** The loop over the indices first expands `...` to the number of
-`slice(None)` entries that fills the remaining axes. A boolean mask is converted to
-integer positions with `xp.nonzero` and then handled as an integer array. The array API
-only defines a boolean mask as the single index, so the conversion is necessary for a
-mask on one axis. This corrects D2.
+`slice(None)` entries that fills the remaining axes. A boolean mask must be a NumPy
+array or a concrete JAX array. It is converted to integer positions with
+`np.flatnonzero`, and then handled as an integer array. A JAX index array is converted
+with `np.asarray`, and a traced index array raises `TypeError`. See
+[Shapes that depend on values](#shapes-that-depend-on-values). This corrects D2 and D18.
+
+When the positions from an expression, a mapping or a mask form a contiguous range, the
+values are indexed with a slice. See [P1](#p1-positions-of-a-filter-as-a-slice).
 
 **Alignment.** `align` gets the three cost levels from
 [Label identity](#label-identity). This corrects D7 and D8. The join of level 3 adds a
@@ -518,7 +784,9 @@ all frames are equal, it returns the original frame objects and `slice(None)` fo
 array, and `align` does not index the values. Only a frame that is not equal goes
 through the join. `_check_label_alignment` uses the same function, so a check never
 costs more than an alignment. `narwhals_df_equals` is removed, and `Labels.__eq__` and
-`equals` use `labels_are_equal`.
+`equals` use `labels_are_equal`. A chain of jitted calls then compares the frames with
+`is` only, which corrects D19. See
+[Label comparison under JIT compilation](#label-comparison-under-jit-compilation).
 
 Columns in a different order are equal labels in the join path today. `labels_are_equal`
 therefore compares after a `select` in the column order of the first frame when the
@@ -533,9 +801,8 @@ with its only axis. The stack axes are aligned as in a binary operation. `__rmat
 is added. This corrects D3.
 
 **Creation.** `from_values_and_labels` accepts each array for which
-`array_api_compat.is_array_api_obj` returns `True`. The overloads for NumPy and JAX
-stay, and a general overload returns `EagerFrameLabeledArray[..., Any]`. This corrects
-D5.
+`array_api_compat.is_array_api_obj` returns `True`. Its type is the generic signature
+from [Value array types](#value-array-types). This corrects D5.
 
 **`from_frame`.** The eager function gets an argument `array_namespace`, with NumPy as
 the default. It converts the value column with `to_numpy` and then with
@@ -549,6 +816,15 @@ the default. It converts the value column with `to_numpy` and then with
 3. Export `align` from the `polder` package, which corrects D10.
 4. Change `polder/operations/unary.py` and `polder/operations/align.py` to
    `singledispatch` functions.
+5. Add the `benchmarks` directory with the cases for the existing operations. See
+   [Scaling benchmarks](#scaling-benchmarks).
+
+**Tests.** Add the case table with entries for the existing functions, the completeness
+test, the regression tests for D1 to D10 and D17 to D19, and the structural tests for
+the three levels of alignment. D17 gets a test with a patched join that returns its rows
+in reverse order. D18 gets a test with a concrete JAX index and a test with a traced
+index. `array-api-strict` in `value_array_type` runs all existing eager tests, which is
+the test for D6.
 
 ### Stage 2: accessors and conversions
 
@@ -569,6 +845,11 @@ well, because they are part of the protocol. `dtype()` reads `collect_schema()` 
 value frame and converts the Narwhals data type to a NumPy data type with a table in
 `polder/lazy/dtypes.py`.
 
+**Tests.** Case table entries for each function. The scalar conversions get the test
+that they raise under `jax.jit`, and a test that they raise `TypeError` for an array
+with more than zero dimensions. The lazy accessors get a structural test that `ndim()`
+and `dtype()` do not collect.
+
 ### Stage 3: elementwise functions
 
 1. Add the function form of each binary operator, such as `add`, `multiply`, `equal` and
@@ -586,6 +867,12 @@ value frame and converts the Narwhals data type to a NumPy data type with a tabl
 `map_values` is the planned answer to each array function that polder does not wrap,
 such as a function from `jax.scipy.special`. It keeps the number of wrapped functions
 limited to the array API, which is the scope that the README states.
+
+**Tests.** Case table entries for each function. The data type of each binary function
+with a Python scalar is compared with NumPy for each integer and floating point type,
+which is the test for D1. `where` gets a test with three operands that each have another
+label order. `map_values` gets a test with a function that changes the shape, which must
+raise an error.
 
 ### Stage 4: reductions
 
@@ -615,6 +902,11 @@ def _generate_reduction(op_generator):
 4. `axis=None` returns a zero-dimensional array with an empty label tuple.
    `EagerFrameLabeledArray` already accepts this shape.
 
+**Tests.** Case table entries for each reduction with an integer axis, a negative axis,
+a tuple of axes, `axis=None` and `keepdims=True`. Reductions over an axis of size 0 and
+over values with NaN are compared with NumPy. The property test for `keepdims` from
+[Property tests](#property-tests) starts in this stage.
+
 ### Stage 5: axis manipulation
 
 1. Add `permute_dims`, `moveaxis` and `matrix_transpose`. Each one applies the same
@@ -635,16 +927,25 @@ def _generate_reduction(op_generator):
 7. Add `broadcast_arrays`, which is `align` followed by a broadcast of the unlabeled
    axes. A broadcast axis gets the label frame of the array that has labels on it.
 8. Add the check for unique labels to the join path of `align` and to `pivot`.
+9. Change `pivot` and `unpivot` to the methods from
+   [P2](#p2-pivot-with-codes-and-a-scatter) and [P3](#p3-unpivot-with-repeat-and-tile).
+
+**Tests.** Case table entries for each function. The property tests for `concat`,
+`permute_dims` and the `pivot` round trip start in this stage. `squeeze` of a labeled
+axis and a repeated label row in `align` and `pivot` get error tests.
 
 ### Stage 6: shape changes
 
 1. Add `diff` with the `label_side` argument. The values come from `xp.diff`. The label
    frame is the slice `[1:]` or `[:-1]` of the input frame.
-2. Add `sort` and `argsort` with the `rank_column` argument. For a one-dimensional
-   array, the positions from `xp.argsort` reorder the label frame.
-3. Add the boolean mask with the full shape, `nonzero_labels` and `unique_values`.
-4. Add `searchsorted`, which needs a one-dimensional sorted array and returns integer
+2. Add `sort` and `argsort` with the `rank_column` argument, for each number of
+   dimensions.
+3. Add `searchsorted`, which needs a one-dimensional sorted array and returns integer
    positions with the labels of the searched values.
+
+**Tests.** Case table entries for each function. `diff` gets a test for each
+`label_side`, and for `prepend` and `append`. `sort` and `argsort` get a test with equal
+values, which must keep the order of the stable sort in NumPy.
 
 ### Stage 7: linear algebra
 
@@ -655,6 +956,9 @@ def _generate_reduction(op_generator):
 3. Leave the `linalg` and `fft` extensions of the array API out. `map_values` covers the
    functions that keep the shape. A function such as `linalg.inv` has a clear label
    rule, so it can be added later on request.
+
+**Tests.** Case table entries for `matmul`, `tensordot` and `vecdot`, with stacked
+operands and with shuffled labels on the contracted axes.
 
 ## Lazy implementation
 
@@ -669,8 +973,8 @@ tests against NumPy are the base of that reference.
 The tests run with `use_eager_evaluation_for_lazy_arrays` on and off. A new fixture
 `frame_backend` runs the lazy tests with Polars, pandas and PyArrow label frames, and
 with DuckDB as the lazy engine after stage 8. `_LAZY_UNSUPPORTED` in
-`tests/operations/test_unary.py` becomes one list for all functions, so that the missing
-functions are visible in one place.
+`tests/operations/test_unary.py` becomes the lazy exclusion list of the
+[case table](#case-table), so that the missing functions are visible in one place.
 
 ### Stage 8: internal structure
 
@@ -713,7 +1017,14 @@ collects with `collect(backend=self._frame_ns)`, so the user gets label frames o
 original type.
 
 **Values index.** `values[...]` filters the value frame on the selected index positions
-before the collect. The dense index frame is then created for the selected shape only.
+before the collect.
+
+**Collect.** `values()` uses the scatter from [P4](#p4-lazy-values-with-a-scatter), and
+`collect()` collects all frames together, as in [P5](#p5-one-collect-for-all-frames).
+
+**Tests.** Regression tests for D11 to D16. Structural tests check that `values()`
+collects one time, and that `align` with the same label objects adds no join. Each
+deferred check gets a test that its error message is raised by `values()`.
 
 ### Stage 9: protocol parity
 
@@ -728,7 +1039,7 @@ to the new position.
 | Integer array | Join with a frame of the positions, which is created from the array | Inner join with the mapping                                                   |
 | Mapping       | Filter on the column values. Axis removed when no column remains.   | As an integer or as a slice                                                   |
 | Expression    | `filter(expression)`, new row index                                 | Inner join with the mapping                                                   |
-| Boolean mask  | Filter on the label rows of the `True` entries of the mask array    | Inner join with the mapping                                                   |
+| Boolean array | Converted to integer positions, then as an integer array            | As an integer array                                                           |
 | `None`        | New unlabeled axis                                                  | New index column with the value 0, rename the later index columns             |
 
 See [Index operations](#index-operations) for the details.
@@ -754,6 +1065,10 @@ already exists.
 **Unary functions.** The 17 missing functions are added with the methods from
 [Missing expressions](#missing-expressions).
 
+**Tests.** The moved index tests and the case table entries for `equals`, `__matmul__`
+and the unary functions run on both implementations. `equals` gets a structural test
+that it collects one time.
+
 ### Stage 10: function parity
 
 The stages 3 to 7 are repeated for the lazy implementation, in the same order. Most
@@ -775,10 +1090,16 @@ the sum of the sizes of the earlier arrays, which comes from their shape frames 
 cross join. The label frames get the same offset, and all frames are combined with
 `nw.concat`.
 
+**Tests.** The lazy exclusion list of the case table becomes shorter with each function.
+The data type table from [Data types](#data-types) becomes a test that compares the lazy
+result type with the eager result type for each function.
+
 ### Stage 11: backends
 
 1. Add DuckDB to the `dev` dependency group and to the `frame_backend` fixture. Correct
    the differences from [Backend coverage](#backend-coverage).
+
+**Tests.** The full case table runs with each value of `frame_backend`.
 
 ## Lazy implementation difficulties
 
@@ -867,8 +1188,9 @@ value frame and the label frame, and subtracts 1 from the size in the shape fram
 
 The new shape follows from the old shape with a fixed rule, so no data is needed. The
 same holds for `concat`, `stack`, `expand_dims` and `squeeze`. A shape that depends on
-data, as for a boolean mask or `unique_values`, is computed as a count of the new label
-frame. This is the method of the lazy `pivot`.
+labels, as for an index with a label expression, is a count of the new label frame. This
+is the method of the lazy `pivot`. No shape depends on values, see
+[Shapes that depend on values](#shapes-that-depend-on-values).
 
 The design of the shape frame makes this possible. The shape is a lazy frame and not a
 tuple of integers, so an operation can state the new size as an expression on the old
@@ -1021,6 +1343,145 @@ DuckDB was tested as a lazy engine on the Narwhals level, with frames from
 `BinderException` about a column reference: a cross join, and an anti-join followed by a
 `select` of a literal. Both forms are in use in the lazy implementation, so stage 11
 must find the cause and a form that works on both backends.
+
+## Performance improvements
+
+The items in this section come from measurements of the existing code. The improvements
+have an identifier that the stages refer to. As in [Measurements](#measurements), only
+the ratios are meaningful.
+
+### Fixed cost per operation
+
+The times are for a one-dimensional NumPy array with 1 000 entries and one integer label
+column.
+
+| Operation                             | Time    |
+| ------------------------------------- | ------- |
+| NumPy `v + v` on the bare values      | 0.5 µs  |
+| `array_api_compat.array_namespace`    | 1.4 µs  |
+| `from_values_and_labels` of the class | 1.6 µs  |
+| `sin(x)`                              | 8 µs    |
+| `x + 1`                               | 23 µs   |
+| `x[:500]`                             | 30 µs   |
+| `x[{"id": 3}]`                        | 380 µs  |
+| `x[nw.col("id") < 500]`               | 591 µs  |
+| `x + x`                               | 1056 µs |
+| `x + x`, with a check for same frames | 18 µs   |
+
+`x + x` costs about 2000 times more than the NumPy addition, because the alignment joins
+the label frames. A check with `is` for the same frame objects removed most of this
+cost. This is level 1 of [Label identity](#label-identity) in stage 1.
+
+### Label comparison under JIT compilation
+
+JAX selects a compiled function by the tree structure of its arguments, and the label
+frames are part of the tree structure. When an argument has a new `Labels` object, JAX
+calls `Labels.__eq__` to compare it with the cached structure. `Labels.__eq__` joins
+each pair of frames with `narwhals_df_equals`. The result of a jitted function has a new
+`Labels` object that contains the frames of the input, so a chain of jitted calls runs
+the join at each call.
+
+The label frames in the measurement have an integer column and a string column. The
+jitted function is a multiplication.
+
+| Case                                        | 1 000 entries | 1 000 000 entries |
+| ------------------------------------------- | ------------- | ----------------- |
+| Bare values                                 | 0.05 ms       | 0.55 ms           |
+| Same `Labels` object                        | Not measured  | 0.53 ms           |
+| New `Labels` object, frames with equal rows | Not measured  | 167 ms            |
+| Chain of calls                              | 2.29 ms       | 156 ms            |
+| Chain of calls, with `is` check per frame   | 0.043 ms      | 0.418 ms          |
+
+With the `is` check, the chain compared no frames with a join. `labels_are_equal` from
+stage 1 starts with this check, which corrects D19. A call with new frames that have
+equal rows still compares the rows, with the cost of level 2 in
+[Label identity](#label-identity).
+
+### P1: positions of a filter as a slice
+
+An index with an expression or a mapping filters the label frame and gathers the values
+with the positions of the selected rows. A filter keeps the row order, so the positions
+are increasing. When `last - first + 1` equals the number of positions, the positions
+are a contiguous range, and a slice selects the same entries. A slice of a NumPy array
+is a view and does not copy the values. Under `jax.jit`, a slice has static bounds, so
+the executable contains no position array. The gather that the slice replaces took 1.4
+ms for 1 000 000 entries. The check costs a constant time after the filter.
+
+A boolean mask from a `select` with `np.flatnonzero` was tested as an alternative to the
+filter with a row index. It took 109 µs against 297 µs for 1 000 rows, but 1979 µs
+against 1291 µs for 1 000 000 rows, so the filter stays.
+
+### P2: `pivot` with codes and a scatter
+
+`pivot` calls `unique(maintain_order=True)` two times. It then runs a cross join of the
+unique rows, a left join with the long frame, a sort and a collect. For a long frame
+with 1 000 by 1 000 entries in random order, it took 137 ms.
+
+In the alternative, the unique rows of the kept columns and of the pivot columns each
+get a row index. Two joins give each row of the long frame its codes `k` and `p`. A
+scatter `positions[k * n_pivot + p] = row` gives the position of each entry. This took
+51 ms and returned the same result. A `bincount` of the flat codes shows a missing entry
+as 0 and a repeated row as a count above 1. This gives the check for unique labels from
+stage 5 without an extra join. The scatter does not depend on the row order of the
+joins, see D17.
+
+### P3: `unpivot` with repeat and tile
+
+`unpivot` runs a cross join of the label frames and a sort. For 1 000 by 1 000 entries,
+it took 16.8 ms. In the alternative, each label frame is indexed with the positions from
+`np.repeat` or `np.tile`, and the frames are combined with a horizontal `concat`. This
+took 7.4 ms and returned the same labels.
+
+### P4: lazy `values()` with a scatter
+
+The lazy `values()` creates a dense index frame with `np.indices`, joins the value frame
+onto it, sorts and collects. After one addition of two 1 000 by 1 000 arrays, this took
+110.5 ms. In the alternative, one expression computes the flat position from the index
+columns and the strides. The position and value columns are collected, and the values
+are placed with a NumPy scatter. This took 27.9 ms and returned the same result.
+
+The scatter needs two checks. The number of rows must equal the size of the array, and a
+`bincount` of the positions must have no count above 1. Together, they replace the test
+for null values in `values()`. The lazy creation keeps its `np.indices` form, which took
+1.2 ms against 3.2 ms for an expression with row indices.
+
+### P5: one collect for all frames
+
+`LazyFrameLabeledArray.collect()` collects the label frames, the value frame and the
+shape frame one at a time. `pl.collect_all` collects several lazy frames in one call,
+and it can share common parts of the plans. Narwhals has no `collect_all`, so this uses
+the native function of the backend where it exists, as in the
+[deferred implementation](#structure-1). This item was not measured.
+
+### Scaling benchmarks
+
+A directory `benchmarks` contains scripts that measure the main cases at 10 000, 100
+000, 1 000 000 and 10 000 000 entries. They do not run with the test suite. A separate
+workflow runs them on `workflow_dispatch` and one time each week. The workflow stores
+the times as a JSON file in a workflow artifact.
+
+The cases are:
+
+1. A binary operation at each of the three levels of alignment, with integer labels and
+   with string labels. It runs with eager NumPy, eager JAX under `jax.jit`, and lazy
+   Polars.
+2. `pivot` and `unpivot` of a long frame in random order with two axes.
+3. The chain from [Measurement of a chain](#measurement-of-a-chain), with the eager and
+   the deferred implementation.
+4. A lazy `sum` over one axis of an array that is read with `pl.scan_parquet`, compared
+   with the eager implementation on the same file.
+5. A chain of jitted calls, which measures the cost per call from
+   [Label comparison under JIT compilation](#label-comparison-under-jit-compilation).
+6. A binary operation with ten label columns, because the join cost increases with the
+   number and the type of the label columns.
+7. The operations from [Fixed cost per operation](#fixed-cost-per-operation), at 1 000
+   entries only.
+8. A chain of index operations on an `IndexedArray`, from stage 12.
+
+The script reports the ratio of the times of two sizes that differ by a factor of 10. It
+exits with an error when a ratio is above 20. A linear or `n log n` cost gives a ratio
+near 10, and a quadratic cost gives a ratio near 100. The limit is high because times on
+a shared machine vary.
 
 ## Indexed arrays
 
@@ -1452,15 +1913,10 @@ structure, so `jax.jit` compiles the function again when the number of buffers c
 
 Dask is a library for chunked arrays, and the eager implementation already accepts Dask
 arrays. Creation, `sin` and a binary operation returned Dask arrays, and
-`da.concatenate` kept the chunks. Dask is not a replacement for `IndexedArray`, for two
-reasons.
-
-1. Dask builds a task graph and runs it on `compute`. An addition of two arrays with 1
-   000 000 entries in 4 chunks took 7.8 ms with `compute`, against 1.2 ms in NumPy. A
-   chain of 8 additions took 14.1 ms against 8.1 ms.
-2. A boolean filter returns an array with an unknown length, which Dask stores as `nan`.
-   `EagerFrameLabeledArray.__post_init__` requires integer lengths, so such an operation
-   fails.
+`da.concatenate` kept the chunks. Dask is not a replacement for `IndexedArray`, because
+Dask builds a task graph and runs it on `compute`. An addition of two arrays with 1 000
+000 entries in 4 chunks took 7.8 ms with `compute`, against 1.2 ms in NumPy. A chain of
+8 additions took 14.1 ms against 8.1 ms.
 
 Dask support is part of G2, so Dask arrays are added to the eager tests in stage 12.
 Whether Dask support is sufficient without `IndexedArray` is
@@ -1479,6 +1935,11 @@ Whether Dask support is sufficient without `IndexedArray` is
    because they are the reason for the type.
 6. Add `IndexedArray` and Dask to the `value_array_type` fixture for the eager tests.
 7. Add `from_polars` and the creation from a PyArrow chunked array.
+
+**Tests.** The `array-api-tests` suite runs against the namespace of `IndexedArray`. The
+full eager case table runs with `IndexedArray` and Dask values. Structural tests count
+the gathers in the jaxpr of a chain of index operations, and the copies in a chain of
+binary operations with another layout.
 
 ## Deferred implementation
 
@@ -1559,9 +2020,9 @@ The operations change the graph and the frames as follows.
    axis are filtered together.
 3. A reduction adds a node, and moves the frame of the reduced axis to `_closed_frames`.
    The positions of the reduced axis are still necessary for the gather of the leaves.
-4. A function whose labels depend on the values computes the graph first. Examples are
-   an index with a boolean mask that is computed from values, `sort`, `nonzero_labels`
-   and `unique_values`.
+4. No operation computes the graph before a call of `values()`. The labels of each
+   result follow from the labels of the inputs, because of the rule in
+   [Shapes that depend on values](#shapes-that-depend-on-values).
 
 `values()`, `labels()`, `equals` and the scalar conversions compute the array. The
 computation has three steps.
@@ -1605,12 +2066,19 @@ values after each step.
    stages 4 to 7.
 4. Run the shared tests in `tests/operations`, with the eager implementation as the
    reference.
-5. Add the chain from [Measurement of a chain](#measurement-of-a-chain) as a benchmark,
-   to detect a change that collects too early.
+5. Add the chain from [Measurement of a chain](#measurement-of-a-chain) to the
+   benchmarks.
+
+**Tests.** The deferred test of the case table runs each entry. A structural test checks
+that a chain of operations collects one time for each call of `values()`, which detects
+a change that collects too early.
 
 ## Stage order
 
-The order of the stages follows from three rules.
+Stage 0 comes first. The type check in CI then applies to all code of the later stages,
+and the new code uses the PEP 695 syntax from the start.
+
+The order of the other stages follows from three rules.
 
 1. A defect is corrected before a function is added on top of it. Stage 1 and stage 8
    therefore contain no new functions.
@@ -1631,6 +2099,9 @@ need stage 12.
 Stage 8 does not depend on stages 2 to 7. It can start when stage 1 is complete, if the
 lazy defects have a higher priority than the new eager functions.
 
+The performance items are in the stages that change the same code: P1 and the label
+comparison in stage 1, P2 and P3 in stage 5, and P4 and P5 in stage 8.
+
 ## Open questions
 
 1. Should the functions with the name of a Python builtin get a trailing underscore, as
@@ -1647,8 +2118,9 @@ lazy defects have a higher priority than the new eager functions.
 4. Should the check for unique labels run at creation, with a configuration setting to
    disable it, instead of in `align` and `pivot`?
 
-5. Is `rank` the correct default label for a sorted axis, or should `sort` on an array
-   with more than one dimension be an error?
+5. Is `rank` the correct default label for a sorted axis? `sort` then replaces the
+   labels also for a one-dimensional array. The alternative is to leave `sort` out and
+   refer to `argsort`.
 
 6. Is a table of native expressions per backend acceptable in the lazy implementation?
    Without it, about 12 functions stay unsupported until Narwhals adds the expressions.
