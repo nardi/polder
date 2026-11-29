@@ -114,6 +114,31 @@ def getitem[ArrayT: AnyLazyFrameLabeledArray](array: ArrayT, indices: Any) -> Ar
     )
 
 
+def select_positions[ArrayT: AnyLazyFrameLabeledArray](
+    array: ArrayT, axis: int, chosen: Any
+) -> ArrayT:
+    """Select or reorder the entries of one axis with the frame `chosen`.
+
+    The frame has the columns `__old` and `__new`. The entry at the old position moves to
+    the new position, and an old position without a row is removed. The new positions
+    must be the numbers from 0 up to the number of rows."""
+    work = _Working(
+        array,
+        list(array._indexed_labels),
+        array._values,
+        array._shape,
+        array._n_dims,
+        [],
+    )
+    _apply_chosen(work, axis, chosen, work.labels[axis])
+    return array._replace(
+        _indexed_labels=tuple(work.labels),
+        _values=work.values,
+        _shape=work.shape,
+        _checks=merge_checks(array._checks, work.checks),
+    )
+
+
 def _labels_of(work: _Working, axis: int, what: str) -> Any:
     """The label frame of an axis, which must be labeled."""
     frame = work.labels[axis]

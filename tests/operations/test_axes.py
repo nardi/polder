@@ -325,17 +325,3 @@ def test_broadcast_arrays_aligns_the_arrays():
     np.testing.assert_array_equal(first.values(), second.values())
     with pytest.raises(ValueError, match="at least one"):
         pld.broadcast_arrays()
-
-
-def test_lazy_arrays_have_no_axis_functions_yet():
-    lazy = pld.from_values_and_labels(
-        np.ones((2, 2)), [FRAMES[0], FRAMES[0]], implementation=pld.LAZY
-    )
-    for call in (
-        lambda: pld.permute_dims(lazy, (1, 0)),
-        lambda: pld.flip(lazy),
-        lambda: pld.concat([lazy, lazy]),
-        lambda: pld.sort_by_labels(lazy, 0, "a"),
-    ):
-        with pytest.raises(NotImplementedError, match="LazyFrameLabeledArray"):
-            call()

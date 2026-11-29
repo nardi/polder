@@ -385,6 +385,7 @@ def _axis_cases() -> list[Case]:
     return [
         Case(
             name="permute_dims",
+            lazy=True,
             function=lambda x: pld.permute_dims(x, (2, 0, 1)),
             reference=lambda v: np.transpose(v, (2, 0, 1)),
             shapes=((2, 3, 4),),
@@ -393,6 +394,7 @@ def _axis_cases() -> list[Case]:
         ),
         Case(
             name="moveaxis",
+            lazy=True,
             function=lambda x: pld.moveaxis(x, 0, -1),
             reference=lambda v: np.moveaxis(v, 0, -1),
             shapes=((2, 3, 4),),
@@ -401,6 +403,7 @@ def _axis_cases() -> list[Case]:
         ),
         Case(
             name="matrix_transpose",
+            lazy=True,
             function=pld.matrix_transpose,
             reference=lambda v: np.swapaxes(v, -1, -2),
             shapes=((2, 3, 4),),
@@ -409,6 +412,7 @@ def _axis_cases() -> list[Case]:
         ),
         Case(
             name="expand_dims",
+            lazy=True,
             function=lambda x: pld.expand_dims(x, axis=1),
             reference=lambda v: np.expand_dims(v, 1),
             axes=(("a", "b"),),
@@ -416,6 +420,7 @@ def _axis_cases() -> list[Case]:
         ),
         Case(
             name="squeeze",
+            lazy=True,
             function=lambda x: pld.squeeze(x, axis=1),
             reference=lambda v: np.squeeze(v, axis=1),
             shapes=((2, 1, 3),),
@@ -424,6 +429,7 @@ def _axis_cases() -> list[Case]:
         ),
         Case(
             name="flip",
+            lazy=True,
             function=lambda x: pld.flip(x, axis=1),
             reference=lambda v: np.flip(v, axis=1),
             shapes=((2, 3, 4),),
@@ -436,6 +442,7 @@ def _axis_cases() -> list[Case]:
         ),
         Case(
             name="roll",
+            lazy=True,
             function=lambda x: pld.roll(x, (1, -1), axis=(0, 2)),
             reference=lambda v: np.roll(v, (1, -1), axis=(0, 2)),
             shapes=((2, 3, 4),),
@@ -448,6 +455,7 @@ def _axis_cases() -> list[Case]:
         ),
         Case(
             name="take",
+            lazy=True,
             function=lambda x: pld.take(x, np.array([2, 0]), axis=1),
             reference=lambda v: np.take(v, [2, 0], axis=1),
             shapes=((2, 3, 4),),
@@ -460,6 +468,7 @@ def _axis_cases() -> list[Case]:
         ),
         Case(
             name="sort_by_labels",
+            lazy=True,
             function=lambda x: pld.sort_by_labels(x, 1, "b_id", descending=True),
             reference=lambda v: np.flip(v, axis=1),
             shapes=((2, 3, 4),),
@@ -472,6 +481,7 @@ def _axis_cases() -> list[Case]:
         ),
         Case(
             name="concat",
+            lazy=True,
             function=lambda x, y: pld.concat([x, y], axis=0),
             reference=lambda x, y: np.concatenate([x, y], axis=0),
             arity=2,
@@ -493,6 +503,7 @@ def _axis_cases() -> list[Case]:
         ),
         Case(
             name="stack",
+            lazy=True,
             function=lambda x, y: pld.stack(
                 [x, y], labels=make_axis_labels("k", 2), axis=1
             ),
@@ -514,6 +525,7 @@ def _product_cases() -> list[Case]:
     return [
         Case(
             name="tensordot_last_axes",
+            lazy=True,
             covers="tensordot",
             function=lambda x, y: pld.tensordot(x, y, axes=2),
             reference=lambda x, y: np.tensordot(x, y, axes=2),
@@ -525,6 +537,7 @@ def _product_cases() -> list[Case]:
         ),
         Case(
             name="tensordot_pairs",
+            lazy=True,
             covers="tensordot",
             function=lambda x, y: pld.tensordot(x, y, axes=((0,), (1,))),
             reference=lambda x, y: np.tensordot(x, y, axes=((0,), (1,))),
@@ -536,6 +549,7 @@ def _product_cases() -> list[Case]:
         ),
         Case(
             name="tensordot_outer_product",
+            lazy=True,
             covers="tensordot",
             function=lambda x, y: pld.tensordot(x, y, axes=0),
             reference=lambda x, y: np.tensordot(x, y, axes=0),
@@ -547,6 +561,7 @@ def _product_cases() -> list[Case]:
         ),
         Case(
             name="vecdot_last_axis",
+            lazy=True,
             covers="vecdot",
             function=pld.vecdot,
             reference=np.vecdot,
@@ -558,6 +573,7 @@ def _product_cases() -> list[Case]:
         ),
         Case(
             name="vecdot_first_axis",
+            lazy=True,
             covers="vecdot",
             function=lambda x, y: pld.vecdot(x, y, axis=0),
             reference=lambda x, y: np.vecdot(x, y, axis=0),  # ty: ignore[no-matching-overload]
@@ -582,6 +598,7 @@ def _diff_cases() -> list[Case]:
     return [
         Case(
             name="diff_one_column",
+            lazy=True,
             covers="diff",
             function=lambda x: pld.diff(x, axis=0),
             reference=lambda v: np.diff(v, axis=0),
@@ -594,6 +611,7 @@ def _diff_cases() -> list[Case]:
         ),
         Case(
             name="diff_second_order",
+            lazy=True,
             covers="diff",
             function=lambda x: pld.diff(x, axis=0, n=2),
             reference=lambda v: np.diff(v, axis=0, n=2),
@@ -606,6 +624,7 @@ def _diff_cases() -> list[Case]:
         ),
         Case(
             name="diff_two_columns",
+            lazy=True,
             covers="diff",
             function=lambda x: pld.diff(x, axis=0),
             reference=lambda v: np.diff(v, axis=0),

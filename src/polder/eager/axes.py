@@ -12,7 +12,12 @@ from polder.eager.indexing import contiguous_slice, take_positions
 from polder.eager.labels import Labels
 from polder.eager.value_array import index_axis
 from polder.exceptions import UnlabeledAxisError
-from polder.utils.axis import AxisArgument, normalize_axes, normalize_axis
+from polder.utils.axis import (
+    AxisArgument,
+    moveaxis_permutation,
+    normalize_axes,
+    normalize_axis,
+)
 
 if TYPE_CHECKING:
     from polder.eager.array import AnyEagerFrameLabeledArray
@@ -77,26 +82,8 @@ def permute_dims[ArrayT: AnyEagerFrameLabeledArray](
 def moveaxis[ArrayT: AnyEagerFrameLabeledArray](
     array: ArrayT, source: int | tuple[int, ...], destination: int | tuple[int, ...], /
 ) -> ArrayT:
-    ndim = len(array._labels)
-    sources = [
-        normalize_axis(a, ndim)
-        for a in ((source,) if isinstance(source, int) else source)
-    ]
-    destinations = [
-        normalize_axis(a, ndim)
-        for a in ((destination,) if isinstance(destination, int) else destination)
-    ]
-    if len(sources) != len(destinations):
-        raise ValueError(
-            "`source` and `destination` must have the same number of axes."
-        )
-    if len(set(sources)) != len(sources) or len(set(destinations)) != len(destinations):
-        raise ValueError("`source` and `destination` must not repeat an axis.")
-    # The axes that stay keep their order. Each moved axis is inserted at its destination.
-    permutation = [axis for axis in range(ndim) if axis not in sources]
-    for destination_axis, source_axis in sorted(zip(destinations, sources)):
-        permutation.insert(destination_axis, source_axis)
-    return permute_dims(array, tuple(permutation))
+    permutation = moveaxis_permutation(source, destination, len(array._labels))
+    return permute_dims(array, permutation)
 
 
 def matrix_transpose[ArrayT: AnyEagerFrameLabeledArray](array: ArrayT, /) -> ArrayT:

@@ -344,3 +344,11 @@ def test_a_scalar_operand_adds_no_join(operation_counts):
     array + 1.0
     1.0 - array
     assert operation_counts["join"] == 0
+
+
+@pytest.mark.parametrize("shape", [(2, 1), (1, 2), (2, 2), (3, 1, 1)])
+def test_arrays_with_as_many_entries_as_axes_keep_their_index_columns(shape):
+    values = np.arange(np.prod(shape), dtype=float).reshape(shape)
+    lazy = pld.from_values_and_labels(values, [None] * len(shape), implementation=LAZY)
+    np.testing.assert_array_equal(lazy.values(), values)
+    assert tuple(lazy.shape()) == shape
