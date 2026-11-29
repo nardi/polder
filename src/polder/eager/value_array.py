@@ -1,11 +1,10 @@
 from typing import Any, cast
 
-import array_api_extra as xpx
 from array_api_compat import array_namespace
 
-from polder.protocols.value_array import Scalar, ValueArray, ValueNamespace
+from polder.protocols.value_array import ValueArray, ValueNamespace
 
-__all__ = ["array_equal", "namespace_of", "set_entries"]
+__all__ = ["array_equal", "index_axis", "namespace_of"]
 
 
 def namespace_of[ArrayT: ValueArray](values: ArrayT) -> ValueNamespace[ArrayT]:
@@ -17,16 +16,22 @@ def namespace_of[ArrayT: ValueArray](values: ArrayT) -> ValueNamespace[ArrayT]:
     return cast(ValueNamespace[ArrayT], array_namespace(values))
 
 
-def set_entries[ArrayT: ValueArray](
-    values: ArrayT, index: tuple[Any, ...], fill_value: Scalar
+def index_axis[ArrayT: ValueArray](
+    xp: ValueNamespace[ArrayT], values: ArrayT, axis: int, index: Any
 ) -> ArrayT:
-    """Return a copy of `values` in which the entries at `index` have the value
-    `fill_value`. The index must not contain a repeated position.
+    """Index `values` along one axis and keep all other axes.
 
-    The `at` function of `array-api-extra` has its own array protocol, which NumPy and
-    JAX arrays do not satisfy as far as the type checker can tell. The `cast` here
-    connects the two protocols."""
-    return cast(ArrayT, xpx.at(cast(Any, values))[index].set(fill_value))
+    The index is an integer, a slice, `None`, or an integer array. The array API only
+    defines an index with an integer array through `take`, so an integer array uses
+    that function."""
+    if hasattr(index, "dtype"):
+        # The index can be an array of another library, such as NumPy, so it is converted
+        # first.
+        index = xp.asarray(index)
+        if xp.isdtype(index.dtype, "integral"):
+            return xp.take(values, index, axis=axis)
+    # A trailing `...` makes the index valid for each number of dimensions.
+    return values[(slice(None),) * axis + (index, ...)]
 
 
 def array_equal[ArrayT: ValueArray](

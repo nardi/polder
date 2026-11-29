@@ -1,0 +1,263 @@
+"""The table of cases that the shared tests run for each public function.
+
+Each entry names a function, its NumPy reference, the domain of its inputs and the rule
+for the labels of its result. The tests in `test_cases.py` run each entry with each value
+array type, with shuffled labels, under `jax.jit`, and with other values."""
+
+from __future__ import annotations
+
+import operator
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Any
+
+import numpy as np
+import polars as pl
+
+import polder as pld
+from polder.operations import unary as unary_module
+
+
+@dataclass(frozen=True)
+class Case:
+    name: str
+    function: Callable[..., Any]
+    """The function under test. It takes frame-labeled arrays."""
+    reference: Callable[..., Any]
+    """The NumPy function that gives the expected values."""
+    arity: int = 1
+    domain: str = "any"
+    """The range of the input values. See `make_values`."""
+    shapes: tuple[tuple[int, ...], ...] = ((4, 3),)
+    """The shape of each input."""
+    axes: tuple[tuple[str, ...], ...] | None = None
+    """The name of each axis of each input. Axes with the same name have the same labels.
+    The default gives each input the names `a`, `b`, `c`, and so on."""
+    result_axes: tuple[str, ...] | None = None
+    """The name of each axis of the result. The default is the names of the first input."""
+    lazy: bool = False
+    """Whether the lazy implementation supports the function."""
+    jit: bool = True
+    """Whether the function works on JAX arrays under `jax.jit`."""
+
+
+# The unary functions that the lazy implementation supports.
+_LAZY_UNARY = {
+    "pos", "neg", "abs_", "invert", "bitwise_invert", "ceil", "cos", "exp", "expm1",
+    "floor", "isfinite", "isnan", "log", "log2", "log10", "logical_not", "reciprocal",
+    "round_", "signbit", "sin", "sqrt", "square",
+}  # fmt: skip
+
+_UNARY_REFERENCE: dict[str, Callable[..., Any]] = {
+    "pos": np.positive,
+    "neg": np.negative,
+    "abs_": np.abs,
+    "invert": np.invert,
+    "round_": np.round,
+}
+
+_UNARY_DOMAIN: dict[str, str] = {
+    "acos": "unit",
+    "asin": "unit",
+    "atanh": "unit",
+    "acosh": "ge1",
+    "log": "positive",
+    "log1p": "positive",
+    "log2": "positive",
+    "log10": "positive",
+    "sqrt": "positive",
+    "reciprocal": "positive",
+    "tan": "small",
+    "invert": "integer",
+    "bitwise_invert": "integer",
+    "logical_not": "bool",
+    "isfinite": "special",
+    "isinf": "special",
+    "isnan": "special",
+    "conj": "complex",
+    "imag": "complex",
+    "real": "complex",
+}
+
+
+def _unary_cases() -> list[Case]:
+    cases = []
+    for name in unary_module.__all__:
+        public_name = name.removesuffix("_")
+        reference = _UNARY_REFERENCE.get(name) or getattr(np, public_name)
+        cases.append(
+            Case(
+                name=public_name,
+                function=getattr(pld, public_name),
+                reference=reference,
+                domain=_UNARY_DOMAIN.get(name, "any"),
+                lazy=name in _LAZY_UNARY and _UNARY_DOMAIN.get(name) != "complex",
+            )
+        )
+    return cases
+
+
+_BINARY_OPERATORS: dict[str, tuple[Callable[..., Any], str, bool]] = {
+    "add": (operator.add, "positive", True),
+    "sub": (operator.sub, "positive", True),
+    "mul": (operator.mul, "positive", True),
+    "truediv": (operator.truediv, "positive", True),
+    "floordiv": (operator.floordiv, "positive", True),
+    "mod": (operator.mod, "positive", True),
+    "pow": (operator.pow, "positive", True),
+    "and": (operator.and_, "integer", False),
+    "or": (operator.or_, "integer", False),
+    "xor": (operator.xor, "integer", False),
+    "lshift": (operator.lshift, "shift", False),
+    "rshift": (operator.rshift, "shift", False),
+    "lt": (operator.lt, "positive", True),
+    "le": (operator.le, "positive", True),
+    "gt": (operator.gt, "positive", True),
+    "ge": (operator.ge, "positive", True),
+    "eq": (operator.eq, "positive", True),
+    "ne": (operator.ne, "positive", True),
+}
+
+
+def _binary_cases() -> list[Case]:
+    cases = [
+        Case(
+            name=name,
+            function=function,
+            reference=function,
+            arity=2,
+            domain=domain,
+            shapes=((4, 3), (4, 3)),
+            lazy=lazy,
+        )
+        for name, (function, domain, lazy) in _BINARY_OPERATORS.items()
+    ]
+    matmul_shapes = {
+        "matmul": (((4, 3), (3, 5)), (("r", "k"), ("k", "c")), ("r", "c")),
+        "matmul_vector_matrix": (((3,), (3, 5)), (("k",), ("k", "c")), ("c",)),
+        "matmul_matrix_vector": (((4, 3), (3,)), (("r", "k"), ("k",)), ("r",)),
+        "matmul_vectors": (((3,), (3,)), (("k",), ("k",)), ()),
+        "matmul_stacked": (
+            ((2, 4, 3), (2, 3, 5)),
+            (("s", "r", "k"), ("s", "k", "c")),
+            ("s", "r", "c"),
+        ),
+        "matmul_broadcast_stack": (
+            ((2, 4, 3), (3, 5)),
+            (("s", "r", "k"), ("k", "c")),
+            ("s", "r", "c"),
+        ),
+    }
+    cases += [
+        Case(
+            name=name,
+            function=operator.matmul,
+            reference=np.matmul,
+            arity=2,
+            domain="positive",
+            shapes=shapes,
+            axes=axes,
+            result_axes=result_axes,
+        )
+        for name, (shapes, axes, result_axes) in matmul_shapes.items()
+    ]
+    return cases
+
+
+CASES: list[Case] = _unary_cases() + _binary_cases()
+
+# Public names that have no entry in the table, each with the reason.
+EXCLUDED: dict[str, str] = {
+    "config": "A module with settings.",
+    "exceptions": "A module with the error types.",
+    "EagerFrameLabeledArray": "A class.",
+    "LazyFrameLabeledArray": "A class.",
+    "FrameLabeledArray": "A protocol.",
+    "FrameLabeledArrayImplementation": "An enum.",
+    "EAGER": "A constant.",
+    "LAZY": "A constant.",
+    "from_frame": "Tested in `test_creation.py`.",
+    "from_values_and_labels": "Tested in `test_creation.py`.",
+    "convert": "Tested in `test_conversion.py`.",
+    "align": "Tested in `test_align.py`.",
+}
+
+
+def make_values(
+    domain: str, shape: tuple[int, ...], seed: int = 0, *, binary_index: int = 0
+) -> np.ndarray:
+    """Make the NumPy values of one input from the name of a domain."""
+    rng = np.random.default_rng(seed + 1000 * binary_index)
+    size = int(np.prod(shape, dtype=int))
+    match domain:
+        case "any":
+            values = rng.uniform(-3.0, 3.0, size)
+        case "small":
+            values = rng.uniform(-1.2, 1.2, size)
+        case "unit":
+            values = rng.uniform(-0.9, 0.9, size)
+        case "ge1":
+            values = rng.uniform(1.1, 4.0, size)
+        case "positive":
+            values = rng.uniform(0.5, 4.0, size)
+        case "integer":
+            values = rng.integers(0, 8, size).astype(np.int32)
+        case "shift":
+            values = rng.integers(0, 3, size).astype(np.int32)
+        case "bool":
+            values = rng.integers(0, 2, size).astype(bool)
+        case "special":
+            values = rng.uniform(-3.0, 3.0, size)
+            values[0], values[-1] = np.nan, np.inf
+        case "complex":
+            values = rng.uniform(-3.0, 3.0, size) + 1j * rng.uniform(-3.0, 3.0, size)
+        case _:
+            raise ValueError(f"Unknown domain {domain}.")
+    return values.reshape(shape)
+
+
+AXIS_NAMES = ("a", "b", "c", "d")
+
+
+def input_axes(case: Case) -> tuple[tuple[str, ...], ...]:
+    """The names of the axes of each input of a case."""
+    if case.axes is not None:
+        return case.axes
+    return tuple(AXIS_NAMES[: len(shape)] for shape in case.shapes)
+
+
+def result_axis_names(case: Case) -> tuple[str, ...]:
+    """The names of the axes of the result of a case."""
+    return case.result_axes if case.result_axes is not None else input_axes(case)[0]
+
+
+def axis_sizes(case: Case) -> dict[str, int]:
+    """The size of each named axis of the inputs of a case."""
+    sizes: dict[str, int] = {}
+    for names, shape in zip(input_axes(case), case.shapes, strict=True):
+        for name, size in zip(names, shape, strict=True):
+            sizes[name] = size
+    return sizes
+
+
+def make_axis_labels(name: str, size: int) -> pl.DataFrame:
+    """Make the label frame of an axis, with an integer column and a string column. The
+    rows are unique."""
+    return pl.DataFrame({
+        f"{name}_id": np.arange(size),
+        f"{name}_label": [f"{name}{j}" for j in range(size)],
+    })
+
+
+def make_labels(case: Case, input_index: int) -> list[pl.DataFrame]:
+    """Make one label frame per axis of an input of a case."""
+    sizes = axis_sizes(case)
+    return [
+        make_axis_labels(name, sizes[name]) for name in input_axes(case)[input_index]
+    ]
+
+
+def make_result_labels(case: Case) -> list[pl.DataFrame]:
+    """Make the label frames that the result of a case has."""
+    sizes = axis_sizes(case)
+    return [make_axis_labels(name, sizes[name]) for name in result_axis_names(case)]

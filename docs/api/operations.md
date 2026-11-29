@@ -8,8 +8,10 @@ re-exported at the top level, so they are available as `pld.sin`, `pld.sqrt`, an
 These follow the [array API](https://data-apis.org/array-api/latest/) unary set. Each takes
 a single frame-labeled array and returns an array with the same labels and transformed
 values, with the signature `f(arr) -> arr`. See
-[Mathematical operations](../guide/math-operations.md) for an introduction. A few names end
-in a trailing underscore (`abs_`, `round_`) to avoid clashing with Python builtins.
+[Mathematical operations](../guide/math-operations.md) for an introduction. Use
+`import polder as pld` and call `pld.abs` and `pld.round`, so that the functions do not
+replace the Python builtins. The `polder.operations` modules define them as `abs_` and
+`round_`.
 
 Every function below is supported on [eager arrays](../guide/eager-arrays.md). The ones
 marked in the *Lazy* column are also implemented for
@@ -24,7 +26,7 @@ The *Lazy* column says "yes" where a lazy implementation exists today.
 | --- | --- | --- |
 | `pos(arr)` | Unary plus (`+arr`). | yes |
 | `neg(arr)` | Negation (`-arr`). | yes |
-| `abs_(arr)` | Absolute value. | yes |
+| `abs(arr)` | Absolute value. | yes |
 | `sign(arr)` | Sign of each element. | no |
 | `signbit(arr)` | Whether the sign bit is set. | yes |
 | `reciprocal(arr)` | Elementwise `1 / arr`. | yes |
@@ -37,7 +39,7 @@ The *Lazy* column says "yes" where a lazy implementation exists today.
 | --- | --- | --- |
 | `ceil(arr)` | Round up to the nearest integer. | yes |
 | `floor(arr)` | Round down to the nearest integer. | yes |
-| `round_(arr)` | Round to the nearest integer. | yes |
+| `round(arr)` | Round to the nearest integer. | yes |
 | `trunc(arr)` | Round toward zero. | no |
 
 ### Exponentials and logarithms

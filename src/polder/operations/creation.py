@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING, Any, Literal, overload
 
 import narwhals as nw
 import numpy as np
-from array_api_compat import is_jax_array
+from array_api_compat import is_array_api_obj
 from narwhals.typing import IntoDataFrame, IntoDataFrameT
 
 if TYPE_CHECKING:
@@ -80,8 +80,12 @@ def from_values_and_labels(
     )
     match implementation:
         case FrameLabeledArrayImplementation.EAGER:
-            if isinstance(values, np.ndarray) or is_jax_array(values):
-                return EagerFrameLabeledArray.from_values_and_labels(values, label_dfs)
+            if not is_array_api_obj(values):
+                raise TypeError(
+                    "The values must be an array that follows the array API, such as a "
+                    f"NumPy or JAX array, but they have the type {type(values).__name__}."
+                )
+            return EagerFrameLabeledArray.from_values_and_labels(values, label_dfs)
         case FrameLabeledArrayImplementation.LAZY:
             return LazyFrameLabeledArray.from_values_and_labels(values, label_dfs)
     raise NotImplementedError()
@@ -93,6 +97,7 @@ def from_frame(
     *,
     value_column: str = "value",
     implementation: Literal[FrameLabeledArrayImplementation.LAZY] = ...,
+    array_namespace: Any = ...,
 ) -> LazyFrameLabeledArray[nw.DataFrame[pl.DataFrame], nw.LazyFrame[pl.LazyFrame]]: ...
 
 
@@ -102,7 +107,18 @@ def from_frame(
     *,
     value_column: str = "value",
     implementation: Literal[FrameLabeledArrayImplementation.LAZY] = ...,
+    array_namespace: Any = ...,
 ) -> LazyFrameLabeledArray[nw.DataFrame[IntoDataFrameT], Any]: ...
+
+
+@overload
+def from_frame(
+    frame: nw.DataFrame[IntoDataFrameT],
+    *,
+    value_column: str = "value",
+    implementation: Literal[FrameLabeledArrayImplementation.EAGER],
+    array_namespace: Any = ...,
+) -> EagerFrameLabeledArray[nw.DataFrame[IntoDataFrameT], Any]: ...
 
 
 def from_frame(
@@ -110,7 +126,8 @@ def from_frame(
     *,
     value_column: str = "value",
     implementation: FrameLabeledArrayImplementation = LAZY,
-) -> FrameLabeledArray[nw.DataFrame[IntoDataFrameT], np.ndarray]:
+    array_namespace: Any = np,
+) -> FrameLabeledArray[nw.DataFrame[IntoDataFrameT], Any]:
     """Create a one-dimensional frame-labeled array from a single frame in long format.
 
     One column of the frame holds the values, and the remaining columns become the labels
@@ -121,19 +138,19 @@ def from_frame(
         frame: A Narwhals DataFrame in long format, with one row per array element.
         value_column: The name of the column holding the values. Defaults to "value".
         implementation: The implementation to build. Defaults to LAZY, since keeping the
-            data in its DataFrame backend is the typical reason to start from a frame. The
-            EAGER implementation is not yet supported by this function.
+            data in its DataFrame backend is the typical reason to start from a frame.
+        array_namespace: The array API namespace of the values of an EAGER array. The
+            value column is converted to NumPy first and then with the function
+            `asarray` of this namespace. The default is NumPy. The LAZY implementation
+            ignores this argument.
 
     Returns:
         A one-dimensional frame-labeled array of the requested implementation.
-
-    Raises:
-        NotImplementedError: If the EAGER implementation is requested.
     """
-    lazy_array = LazyFrameLabeledArray.from_frame(frame, value_column=value_column)
-
     match implementation:
         case FrameLabeledArrayImplementation.LAZY:
-            return lazy_array
+            return LazyFrameLabeledArray.from_frame(frame, value_column=value_column)
         case FrameLabeledArrayImplementation.EAGER:
-            raise NotImplementedError()
+            values = array_namespace.asarray(frame[value_column].to_numpy())
+            labels = frame.drop(value_column)
+            return EagerFrameLabeledArray.from_values_and_labels(values, [labels])

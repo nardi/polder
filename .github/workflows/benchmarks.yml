@@ -1,0 +1,37 @@
+name: Benchmarks
+
+# The benchmarks measure the scaling of the operations on large data sets. They take
+# longer than the tests, so they run by hand and one time each week.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 3 * * 1"
+
+jobs:
+  benchmarks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: uv sync
+
+      - name: Run the benchmarks
+        run: >-
+          uv run python benchmarks/run.py
+          --sizes 10000 100000 1000000
+          --output benchmark-results.json
+          --check-ratios
+
+      - name: Store the times
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: benchmark-results
+          path: benchmark-results.json

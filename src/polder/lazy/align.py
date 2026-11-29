@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 
 import narwhals as nw
 
+from polder.exceptions import LabelAlignmentError
 from polder.utils.orderedset import orderedset
 
 if TYPE_CHECKING:
@@ -38,7 +39,7 @@ def _align_labels[FrameT: (nw.DataFrame[Any], nw.LazyFrame[Any])](
     )
 
     if len(all_label_columns) > 1:
-        raise Exception(
+        raise LabelAlignmentError(
             f"Cannot align labels, because they have different columns: {all_label_columns}"
         )
 
@@ -80,6 +81,15 @@ def align[
     if not arrays:
         return ()
 
+    # The array module imports this module, so the import cannot be at the top.
+    from polder.lazy.array import LazyFrameLabeledArray
+
+    if not all(isinstance(arr, LazyFrameLabeledArray) for arr in arrays):
+        raise TypeError(
+            "Cannot align arrays with different implementations. Convert them to the "
+            "same implementation with `convert`."
+        )
+
     # Extract labels and values for all arrays.
     all_labels = [list(arr._indexed_labels) for arr in arrays]
     all_values = [arr._values for arr in arrays]
@@ -90,7 +100,7 @@ def align[
         n_axes_per_array = set(arr._n_dims for arr in arrays)
 
         if len(n_axes_per_array) != 1:
-            raise Exception(
+            raise LabelAlignmentError(
                 "Cannot determine axes to align arrays on, as no axes were provided and arrays "
                 "are not identically shaped."
             )

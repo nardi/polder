@@ -67,7 +67,7 @@ def test_pivot_single_group(value_array_type, implementation):
     # Since labels are in row-major order, pivot is equivalent to a reshape.
     _assert_values_equal(arr, values)
     np.testing.assert_array_equal(
-        arr.values().flatten(), arr_pivoted.values().flatten()
+        np.asarray(arr.values()).flatten(), np.asarray(arr_pivoted.values()).flatten()
     )
 
 
@@ -179,7 +179,9 @@ def test_unpivot_multiple_axes(value_array_type, implementation):
     arr_unpivoted_2 = arr_unpivoted_1.unpivot(axes_to_merge=[(1, 2)])
     assert arr_unpivoted_2.shape() == (8, 4)
 
-    np.testing.assert_array_equal(arr.values().reshape(8, 4), arr_unpivoted_2.values())
+    np.testing.assert_array_equal(
+        np.asarray(arr.values()).reshape(8, 4), arr_unpivoted_2.values()
+    )
 
 
 def test_unpivot_overlapping_axes_error(value_array_type, implementation):

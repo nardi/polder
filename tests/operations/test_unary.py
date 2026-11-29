@@ -67,7 +67,7 @@ def implementation(request):
         # Rounding
         (pld.ceil, np.ceil, np.array([[1.2, -1.5], [2.7, -0.3]])),
         (pld.floor, np.floor, np.array([[1.2, -1.5], [2.7, -0.3]])),
-        (pld.round_, np.round, np.array([[1.2, 1.5], [2.7, -0.3]])),
+        (pld.round, np.round, np.array([[1.2, 1.5], [2.7, -0.3]])),
         (pld.trunc, np.trunc, np.array([[1.2, -1.5], [2.7, -0.3]])),
         # Sign and reciprocal
         (pld.reciprocal, np.reciprocal, np.array([[0.5, 1.0], [2.0, 4.0]])),

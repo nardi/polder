@@ -1,10 +1,11 @@
-from polder import config
+from polder import config, exceptions
 from polder.eager.array import EagerFrameLabeledArray
 from polder.lazy.array import LazyFrameLabeledArray
+from polder.operations.align import align
 from polder.operations.conversion import convert
 from polder.operations.creation import from_frame, from_values_and_labels
+from polder.operations.unary import abs_ as abs
 from polder.operations.unary import (
-    abs_,
     acos,
     acosh,
     asin,
@@ -33,7 +34,6 @@ from polder.operations.unary import (
     pos,
     real,
     reciprocal,
-    round_,
     sign,
     signbit,
     sin,
@@ -44,6 +44,7 @@ from polder.operations.unary import (
     tanh,
     trunc,
 )
+from polder.operations.unary import round_ as round
 from polder.protocols.array import FrameLabeledArray
 from polder.protocols.implementations import (
     EAGER,
@@ -54,6 +55,8 @@ from polder.protocols.implementations import (
 __all__ = [
     # Config interface
     "config",
+    # Error types
+    "exceptions",
     # Implementations
     "EagerFrameLabeledArray",
     "LazyFrameLabeledArray",
@@ -62,10 +65,12 @@ __all__ = [
     "from_values_and_labels",
     # Conversion operations
     "convert",
+    # Alignment
+    "align",
     # Unary operations
     "pos",
     "neg",
-    "abs_",
+    "abs",
     "invert",
     "acos",
     "acosh",
@@ -92,7 +97,7 @@ __all__ = [
     "logical_not",
     "real",
     "reciprocal",
-    "round_",
+    "round",
     "sign",
     "signbit",
     "sin",

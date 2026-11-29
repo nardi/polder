@@ -67,13 +67,14 @@ np.testing.assert_allclose(s.values(), np.sin(a.values()))
 The available functions cover the array API unary set, including the trigonometric
 functions (`sin`, `cos`, `tan` and their inverses and hyperbolic variants), exponentials
 and logarithms (`exp`, `expm1`, `log`, `log1p`, `log2`, `log10`), rounding (`ceil`, `floor`,
-`round_`, `trunc`), sign and magnitude (`abs_`, `sign`, `signbit`, `reciprocal`, `square`,
+`round`, `trunc`), sign and magnitude (`abs`, `sign`, `signbit`, `reciprocal`, `square`,
 `sqrt`), the classification predicates (`isfinite`, `isinf`, `isnan`), and the bitwise and
 logical inversions (`invert`, `bitwise_invert`, `logical_not`). The complete list with
 signatures is in the [API reference](../api/operations.md).
 
-A few of these functions are named with a trailing underscore (`abs_`, `round_`) to avoid
-clashing with Python builtins, following the array API.
+Two of these functions have the name of a Python builtin (`abs`, `round`). Call them as
+`pld.abs` and `pld.round` after `import polder as pld`. A star import would replace the
+builtins, so avoid it.
 
 !!! note "Backend coverage"
 

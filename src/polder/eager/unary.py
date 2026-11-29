@@ -4,6 +4,7 @@ import operator
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
+import polder.operations.unary as operation_module
 from polder.protocols.value_array import ValueNamespace
 
 if TYPE_CHECKING:
@@ -126,3 +127,9 @@ isinf = _generate_unop(lambda xp: xp.isinf)
 isnan = _generate_unop(lambda xp: xp.isnan)
 logical_not = _generate_unop(lambda xp: xp.logical_not)
 signbit = _generate_unop(lambda xp: xp.signbit)
+
+
+def register_operations(array_class: type) -> None:
+    """Register the unary operations for the eager array class."""
+    for name in __all__:
+        getattr(operation_module, name).register(array_class, globals()[name])

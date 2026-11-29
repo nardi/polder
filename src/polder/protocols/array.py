@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from typing import Any, Protocol, Self, overload
+from types import EllipsisType
+from typing import Any, Protocol, Self, SupportsIndex, overload
 
 from narwhals import DataFrame, Expr
 
@@ -9,7 +10,9 @@ from polder.protocols.value_array import Scalar, ValueArray
 
 type AnyDataFrame = DataFrame[Any]
 
-type ArrayAxisIndices[ValueArrayT: ValueArray] = int | slice | ValueArrayT
+type ArrayAxisIndices[ValueArrayT: ValueArray] = (
+    SupportsIndex | slice | EllipsisType | None | ValueArrayT
+)
 type LabelAxisIndices = Mapping[str, Any] | Expr
 type AxisIndices[ValueArrayT: ValueArray] = (
     ArrayAxisIndices[ValueArrayT] | LabelAxisIndices

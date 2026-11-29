@@ -1,0 +1,150 @@
+"""Shared tests for the functions in the case table."""
+
+from __future__ import annotations
+
+import jax
+import numpy as np
+import pytest
+
+import polder as pld
+from polder.eager.labels import Labels
+from polder.protocols.implementations import EAGER, LAZY
+
+from ..utils import ValueArrayType, cast_value_array
+from .cases import (
+    CASES,
+    EXCLUDED,
+    Case,
+    make_labels,
+    make_result_labels,
+    make_values,
+)
+
+
+def _build_inputs(
+    case: Case, value_array_type: ValueArrayType = ValueArrayType.NUMPY, seed: int = 0
+):
+    """Make the NumPy values and the frame-labeled arrays that a case calls its
+    function with."""
+    numpy_values = [
+        make_values(case.domain, shape, seed, binary_index=i)
+        for i, shape in enumerate(case.shapes)
+    ]
+    arrays = [
+        pld.from_values_and_labels(
+            cast_value_array(values, value_array_type), make_labels(case, i)
+        )
+        for i, values in enumerate(numpy_values)
+    ]
+    return numpy_values, arrays
+
+
+def _assert_values_close(actual, expected):
+    np.testing.assert_allclose(np.asarray(actual), expected, rtol=1e-4, atol=1e-5)
+
+
+def _assert_labels_equal(result, expected_frames):
+    assert Labels(result.labels()) == Labels(
+        pld.from_values_and_labels(
+            np.zeros([len(frame) for frame in expected_frames]), expected_frames
+        ).labels()
+    )
+
+
+def _case_id(case: Case) -> str:
+    return case.name
+
+
+@pytest.mark.parametrize("case", CASES, ids=_case_id)
+def test_reference(case: Case, value_array_type):
+    """The values of the result are equal to the NumPy function on the bare values, and
+    the labels follow the rule of the function."""
+    numpy_values, arrays = _build_inputs(case, value_array_type)
+    result = case.function(*arrays)
+    _assert_values_close(result.values(), case.reference(*numpy_values))
+    assert isinstance(result.values(), value_array_type.value)
+    _assert_labels_equal(result, make_result_labels(case))
+
+
+@pytest.mark.parametrize("case", [c for c in CASES if c.lazy], ids=_case_id)
+def test_reference_lazy(case: Case):
+    """The lazy implementation gives the same values and labels."""
+    numpy_values = [
+        make_values(case.domain, shape, 0, binary_index=i)
+        for i, shape in enumerate(case.shapes)
+    ]
+    arrays = [
+        pld.from_values_and_labels(values, make_labels(case, i), implementation=LAZY)
+        for i, values in enumerate(numpy_values)
+    ]
+    result = case.function(*arrays)
+    _assert_values_close(result.values(), case.reference(*numpy_values))
+    eager_arrays = [pld.convert(array, implementation=EAGER) for array in arrays]
+    expected = case.function(*eager_arrays)
+    assert Labels(result.labels()) == Labels(expected.labels())
+
+
+@pytest.mark.parametrize("case", [c for c in CASES if c.arity == 2], ids=_case_id)
+def test_shuffled_labels(case: Case, value_array_type):
+    """The result does not change when the labels of an operand are in another order,
+    because the operands are aligned."""
+    _, arrays = _build_inputs(case, value_array_type)
+    expected = case.function(*arrays)
+
+    # Reverse the order of the entries along the axes of the second operand. The labels
+    # move with the entries.
+    other = arrays[1]
+    reversed_index = tuple(np.arange(size)[::-1] for size in other.shape()) or ()
+    shuffled_other = other[reversed_index] if reversed_index else other
+    result = case.function(arrays[0], shuffled_other)
+
+    # The order of the entries of the result can differ, so compare after alignment.
+    aligned_result, aligned_expected = pld.align(result, expected)
+    _assert_values_close(aligned_result.values(), np.asarray(aligned_expected.values()))
+    assert Labels(aligned_result.labels()) == Labels(aligned_expected.labels())
+
+
+@pytest.mark.parametrize("case", CASES, ids=_case_id)
+def test_label_independence(case: Case):
+    """The labels of the result do not depend on the values of the inputs."""
+    _, first = _build_inputs(case, seed=1)
+    _, second = _build_inputs(case, seed=2)
+    result_first = case.function(*first)
+    result_second = case.function(*second)
+    assert Labels(result_first.labels()) == Labels(result_second.labels())
+
+
+@pytest.mark.parametrize(
+    "case", [c for c in CASES if c.domain != "complex"], ids=_case_id
+)
+def test_jit(case: Case):
+    """The function works under `jax.jit`, and a call with new arrays that have equal
+    labels does not trace the function again."""
+    _, arrays = _build_inputs(case, ValueArrayType.JAX)
+    expected = case.function(*arrays)
+    trace_count = 0
+
+    def traced(*args):
+        nonlocal trace_count
+        trace_count += 1
+        return case.function(*args)
+
+    jitted = jax.jit(traced)
+    result = jitted(*arrays)
+    _assert_values_close(result.values(), np.asarray(expected.values()))
+    assert Labels(result.labels()) == Labels(expected.labels())
+    assert trace_count == 1
+
+    # New arrays, with new label frames that have the same rows.
+    _, new_arrays = _build_inputs(case, ValueArrayType.JAX, seed=3)
+    jitted(*new_arrays)
+    assert trace_count == 1
+
+
+def test_all_public_functions_have_a_case():
+    """Each public name has an entry in the table or a reason to be excluded."""
+    tested = {case.name for case in CASES} | set(EXCLUDED)
+    # The matmul entries are tested through the operator.
+    tested |= {"matmul"}
+    missing = [name for name in pld.__all__ if name not in tested]
+    assert not missing, f"Public names without a case or a reason: {missing}"

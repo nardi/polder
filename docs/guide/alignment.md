@@ -42,6 +42,21 @@ This is the one place where the library departs from the rule that operations ha
 performance surprises compared to the backend, because alignment may have to reorder data.
 It is on by default because an unaligned binary operation is almost always a mistake.
 
+## Cost of alignment
+
+The cost of an alignment depends on how much the label frames have in common. There are
+three cases for each axis:
+
+1. The label frames are the same objects. An operation on an array and itself, or on
+   arrays that came from the same source, needs no comparison and no copy of the values.
+2. The label frames are different objects that have the same rows in the same order.
+   `polder` compares them column by column, and it does not copy the values.
+3. The label frames have the same rows in another order. `polder` joins the frames to find
+   the new order and then reorders the values with one copy.
+
+An operation returns the label frames of its operand when the labels do not change, so a
+chain of operations stays in the first case.
+
 ## Aligning explicitly
 
 You can also align arrays yourself with the `align` function, which returns the arrays
@@ -109,10 +124,13 @@ they will not reorder anything.
 with pld.config.auto_align(False):
     try:
         result = array + shuffled
-    except Exception as error:
+    except pld.exceptions.LabelAlignmentError as error:
         # Cannot combine arrays with unaligned labels.
         assert "unaligned labels" in str(error)
 ```
+
+The errors of `polder` have their own types, which are listed in the
+[API reference](../api/errors.md). Each one is also a `ValueError`.
 
 Called without an argument, `config.auto_align()` returns the current setting. Called with a
 boolean it returns a context manager, so you can scope the change to a block as above. The

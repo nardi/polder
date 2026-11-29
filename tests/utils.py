@@ -1,6 +1,7 @@
 from enum import Enum
-from typing import Literal, overload
+from typing import Any, Literal, overload
 
+import array_api_strict
 import jax
 import jax.numpy as jnp
 import narwhals as nw
@@ -14,6 +15,7 @@ from polder.protocols.array import FrameLabeledArray
 class ValueArrayType(Enum):
     NUMPY = np.ndarray
     JAX = jax.Array
+    STRICT = type(array_api_strict.asarray(0))
 
 
 @overload
@@ -28,12 +30,20 @@ def cast_value_array(
 ) -> jax.Array: ...
 
 
+@overload
+def cast_value_array(
+    values, value_array_type: Literal[ValueArrayType.STRICT]
+) -> Any: ...
+
+
 def cast_value_array(values, value_array_type: ValueArrayType):
     match value_array_type:
         case ValueArrayType.NUMPY:
             return np.asarray(values)
         case ValueArrayType.JAX:
             return jnp.asarray(values)
+        case ValueArrayType.STRICT:
+            return array_api_strict.asarray(np.asarray(values))
 
 
 @overload
