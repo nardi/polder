@@ -5,25 +5,26 @@ from typing import TYPE_CHECKING, Any, Literal, overload
 
 import narwhals as nw
 import numpy as np
-from narwhals.typing import IntoDataFrameT
+from array_api_compat import is_jax_array
+from narwhals.typing import IntoDataFrame, IntoDataFrameT
 
 if TYPE_CHECKING:
     import polars as pl
 
 from polder.eager.array import EagerFrameLabeledArray
-from polder.eager.value_array import JaxArray, NumpyArray, SomeValueArray
 from polder.lazy.array import LazyFrameLabeledArray
-from polder.protocols.array import AnyArray, FrameLabeledArray
+from polder.protocols.array import FrameLabeledArray
 from polder.protocols.implementations import (
     EAGER,
     LAZY,
     FrameLabeledArrayImplementation,
 )
+from polder.protocols.value_array import ValueArray
 
 
 @overload
 def from_values_and_labels(
-    values: AnyArray,
+    values: ValueArray,
     labels: Iterable[pl.DataFrame | None],
     *,
     implementation: Literal[FrameLabeledArrayImplementation.LAZY],
@@ -32,7 +33,7 @@ def from_values_and_labels(
 
 @overload
 def from_values_and_labels(
-    values: AnyArray,
+    values: ValueArray,
     labels: Iterable[IntoDataFrameT | None],
     *,
     implementation: Literal[FrameLabeledArrayImplementation.LAZY],
@@ -40,44 +41,16 @@ def from_values_and_labels(
 
 
 @overload
-def from_values_and_labels(
-    values: SomeValueArray,
-    labels: Iterable[IntoDataFrameT | None],
+def from_values_and_labels[ValueArrayT: ValueArray, NativeFrameT: IntoDataFrame](
+    values: ValueArrayT,
+    labels: Iterable[NativeFrameT | None],
     *,
     implementation: Literal[FrameLabeledArrayImplementation.EAGER] = ...,
-) -> EagerFrameLabeledArray[nw.DataFrame[IntoDataFrameT], SomeValueArray]: ...
-
-
-@overload
-def from_values_and_labels(
-    values: np.ndarray,
-    labels: Iterable[IntoDataFrameT | None],
-    *,
-    implementation: Literal[FrameLabeledArrayImplementation.EAGER] = ...,
-) -> FrameLabeledArray[nw.DataFrame[IntoDataFrameT], NumpyArray]: ...
-
-
-# JAX is an optional dependency, so we guard the import with a try-catch block.
-maybe_jax = None
-try:
-    import jax
-
-    maybe_jax = jax
-
-    @overload
-    def from_values_and_labels(
-        values: jax.Array,
-        labels: Iterable[IntoDataFrameT | None],
-        *,
-        implementation: Literal[FrameLabeledArrayImplementation.EAGER] = ...,
-    ) -> FrameLabeledArray[nw.DataFrame[IntoDataFrameT], JaxArray]: ...
-
-except ImportError:
-    pass
+) -> EagerFrameLabeledArray[nw.DataFrame[NativeFrameT], ValueArrayT]: ...
 
 
 def from_values_and_labels(
-    values: AnyArray,
+    values: ValueArray,
     labels: Iterable[IntoDataFrameT | None],
     *,
     implementation: FrameLabeledArrayImplementation = EAGER,
@@ -107,7 +80,7 @@ def from_values_and_labels(
     )
     match implementation:
         case FrameLabeledArrayImplementation.EAGER:
-            if isinstance(values, (NumpyArray, JaxArray)):
+            if isinstance(values, np.ndarray) or is_jax_array(values):
                 return EagerFrameLabeledArray.from_values_and_labels(values, label_dfs)
         case FrameLabeledArrayImplementation.LAZY:
             return LazyFrameLabeledArray.from_values_and_labels(values, label_dfs)

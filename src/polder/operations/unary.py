@@ -2,9 +2,9 @@
 
 import polder.eager.unary as eager
 import polder.lazy.unary as lazy
-from polder.eager.array import EagerFrameLabeledArray
-from polder.lazy.array import LazyFrameLabeledArray
-from polder.protocols.array import SomeFrameLabeledArray
+from polder.operations.implementation import implementation_of
+from polder.protocols.array import AnyFrameLabeledArray
+from polder.protocols.implementations import EAGER, LAZY
 
 __all__ = [
     "pos",
@@ -50,10 +50,11 @@ __all__ = [
 
 
 def _dispatch_unop(eager_op, lazy_op=None):
-    def _dispatcher(arr: SomeFrameLabeledArray, /) -> SomeFrameLabeledArray:
-        if isinstance(arr, EagerFrameLabeledArray):
+    def _dispatcher[ArrayT: AnyFrameLabeledArray](arr: ArrayT, /) -> ArrayT:
+        implementation = implementation_of(arr)
+        if implementation == EAGER:
             return eager_op(arr)
-        if isinstance(arr, LazyFrameLabeledArray) and lazy_op is not None:
+        if implementation == LAZY and lazy_op is not None:
             return lazy_op(arr)
         raise NotImplementedError(f"Unary operation not implemented for {type(arr)}")
 

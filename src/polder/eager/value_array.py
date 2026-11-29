@@ -1,58 +1,45 @@
-from typing import TYPE_CHECKING, Any, Generic, Protocol, TypeAlias, TypeVar
+from typing import Any, cast
 
-import numpy as np
+import array_api_extra as xpx
 from array_api_compat import array_namespace
-from typing_extensions import TypeAliasType
 
-# Only import the array API types if we are type checking, because the library
-# uses Python 3.12 syntax. Otherwise we define dummy protocols that allow the
-# same runtime usage.
-if TYPE_CHECKING:
-    from array_api._2024_12 import Array, ArrayNamespace
-else:
-    TDtype = TypeVar("TDtype")
-    TDevice = TypeVar("TDevice")
+from polder.protocols.value_array import Scalar, ValueArray, ValueNamespace
 
-    class Array(Generic[TDtype, TDevice], Protocol):
-        pass
-
-    TArray = TypeVar("TArray", bound=Array)
-
-    class ArrayNamespace(Generic[TArray, TDtype, TDevice], Protocol):
-        pass
+__all__ = ["array_equal", "namespace_of", "set_entries"]
 
 
-AnyValueArray: TypeAlias = Array[Any, Any]
+def namespace_of[ArrayT: ValueArray](values: ArrayT) -> ValueNamespace[ArrayT]:
+    """Return the array API namespace of an array.
 
-SomeValueArray = TypeVar("SomeValueArray", bound=AnyValueArray)
-
-ValueArrayNamespace = TypeAliasType(
-    "ValueArrayNamespace",
-    ArrayNamespace[SomeValueArray, Any, Any],
-    type_params=(SomeValueArray,),
-)
-
-__all__ = [
-    "Array",
-    "ArrayNamespace",
-    "AnyValueArray",
-    "SomeValueArray",
-    "ValueArrayNamespace",
-    "array_equal",
-]
+    This function contains the only `cast` that connects the namespace of an array
+    library to the `ValueNamespace` protocol. The type checker cannot verify that the
+    signatures of the namespace functions match the protocol."""
+    return cast(ValueNamespace[ArrayT], array_namespace(values))
 
 
-def array_equal(
-    a1: SomeValueArray, a2: SomeValueArray, equal_nan: bool = False
+def set_entries[ArrayT: ValueArray](
+    values: ArrayT, index: tuple[Any, ...], fill_value: Scalar
+) -> ArrayT:
+    """Return a copy of `values` in which the entries at `index` have the value
+    `fill_value`. The index must not contain a repeated position.
+
+    The `at` function of `array-api-extra` has its own array protocol, which NumPy and
+    JAX arrays do not satisfy as far as the type checker can tell. The `cast` here
+    connects the two protocols."""
+    return cast(ArrayT, xpx.at(cast(Any, values))[index].set(fill_value))
+
+
+def array_equal[ArrayT: ValueArray](
+    a1: ArrayT, a2: ArrayT, equal_nan: bool = False
 ) -> bool:
     """Reproduction of numpy.array_equal using the array API interface."""
-    xp = array_namespace(a1, a2)
+    xp = namespace_of(a1)
 
     if a1.shape != a2.shape:
         return False
 
     if not equal_nan:
-        return bool(xp.all(a1 == a2))
+        return bool(xp.all(xp.equal(a1, a2)))
 
     if a1 is a2:
         # nan will compare equal so an array will compare equal to itself.
@@ -62,7 +49,7 @@ def array_equal(
     a1nan, a2nan = xp.isnan(a1), xp.isnan(a2)
 
     # NaN's occur at different locations
-    if not xp.all(a1nan == a2nan):
+    if not xp.all(xp.equal(a1nan, a2nan)):
         return False
 
     nan_mask = a1nan  # or a2nan
@@ -70,36 +57,7 @@ def array_equal(
     # Indexing the non-NaN values of a1/a2 gives a dynamic shape. Instead we
     # create regular equality result, and fill in true for the places where we
     # know both are NaN.
-    elements_eq = a1 == a2
+    elements_eq = xp.equal(a1, a2)
     elements_eq = xp.where(nan_mask, True, elements_eq)
 
     return bool(xp.all(elements_eq))
-
-
-# Unfortunately, the np.ndarray does not type check against the Array protocol.
-# However, we know it is fine. Therefore we "trick" the type checker here that
-# there is a subclass which does implement the Array protocol.
-if TYPE_CHECKING:
-
-    class NumpyArray(np.ndarray, Array):
-        pass
-
-else:
-    NumpyArray = np.ndarray
-
-# Same thing for JAX, if installed.
-if TYPE_CHECKING:
-    import jax
-
-    class JaxArray(jax.Array, Array):  # type: ignore
-        pass
-
-else:
-    try:
-        import jax
-
-        JaxArray = jax.Array
-    except ImportError:
-
-        class JaxArray:
-            pass

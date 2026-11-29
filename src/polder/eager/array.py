@@ -1,23 +1,22 @@
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from functools import cached_property
-from typing import Self, TypeVar, cast, overload
+from typing import Any, Self, cast, overload
 
-from array_api_compat import array_namespace
 from narwhals import Expr
 
 import polder.eager.binary as binary
 import polder.eager.unary as unary
 from polder.eager.labels import Labels
 from polder.eager.pivot import pivot, unpivot
-from polder.eager.value_array import AnyValueArray, SomeValueArray, ValueArrayNamespace
+from polder.eager.value_array import namespace_of
 from polder.protocols.array import (
     AnyDataFrame,
     ArrayAxisIndices,
     AxisIndices,
     FrameLabeledArray,
-    LabelFrameType,
 )
+from polder.protocols.value_array import ValueArray, ValueNamespace
 from polder.utils.indexer import indexermethod
 
 
@@ -26,7 +25,9 @@ def swap_args(f):
 
 
 @dataclass(frozen=True, eq=False, slots=True)
-class EagerFrameLabeledArray(FrameLabeledArray[LabelFrameType, SomeValueArray]):
+class EagerFrameLabeledArray[LabelFrameT: AnyDataFrame, ValueArrayT: ValueArray](
+    FrameLabeledArray[LabelFrameT, ValueArrayT]
+):
     """The array-backed implementation of the protocol, resolving every operation
     immediately.
 
@@ -39,12 +40,12 @@ class EagerFrameLabeledArray(FrameLabeledArray[LabelFrameType, SomeValueArray]):
     this class directly.
     """
 
-    _labels: Labels[LabelFrameType]
-    _values: SomeValueArray
+    _labels: Labels[LabelFrameT]
+    _values: ValueArrayT
 
     @classmethod
     def from_values_and_labels(
-        cls, values: SomeValueArray, labels: Sequence[LabelFrameType | None]
+        cls, values: ValueArrayT, labels: Sequence[LabelFrameT | None]
     ) -> Self:
         """Construct an eager array from a value array and one label frame per axis."""
         return cls(Labels(labels), values)
@@ -61,20 +62,18 @@ class EagerFrameLabeledArray(FrameLabeledArray[LabelFrameType, SomeValueArray]):
         assert labels_shape == self._values.shape
 
     @cached_property
-    def array_namespace(self) -> ValueArrayNamespace[SomeValueArray]:
-        return array_namespace(self._values)
+    def array_namespace(self) -> ValueNamespace[ValueArrayT]:
+        return namespace_of(self._values)
 
     @overload
-    def labels(self, axis: int) -> LabelFrameType | None: ...
+    def labels(self, axis: int) -> LabelFrameT | None: ...
 
     @overload
-    def labels(
-        self, axis: slice | None = None
-    ) -> tuple[LabelFrameType | None, ...]: ...
+    def labels(self, axis: slice | None = None) -> tuple[LabelFrameT | None, ...]: ...
 
     def labels(
         self, axis: int | slice | None = None
-    ) -> LabelFrameType | None | tuple[LabelFrameType | None, ...]:
+    ) -> LabelFrameT | None | tuple[LabelFrameT | None, ...]:
         """Return the label frame for a single axis, or all axes.
 
         With an integer axis, the frame for that axis is returned, or None if the axis is
@@ -85,7 +84,7 @@ class EagerFrameLabeledArray(FrameLabeledArray[LabelFrameType, SomeValueArray]):
         return self._labels[axis]
 
     @indexermethod
-    def values(self, *indices: ArrayAxisIndices[SomeValueArray]) -> SomeValueArray:
+    def values(self, *indices: ArrayAxisIndices[ValueArrayT]) -> ValueArrayT:
         """Return the underlying value array, optionally indexed.
 
         Called with no arguments it returns the whole array. It can also be subscripted,
@@ -97,7 +96,9 @@ class EagerFrameLabeledArray(FrameLabeledArray[LabelFrameType, SomeValueArray]):
         # The validity of the shape is checked during __post_init__.
         return cast(tuple[int, ...], self._values.shape)
 
-    def __getitem__(self, indices: AxisIndices | tuple[AxisIndices, ...]) -> Self:
+    def __getitem__(
+        self, indices: AxisIndices[ValueArrayT] | tuple[AxisIndices[ValueArrayT], ...]
+    ) -> Self:
         xp = self.array_namespace
 
         if not isinstance(indices, tuple):
@@ -175,14 +176,18 @@ class EagerFrameLabeledArray(FrameLabeledArray[LabelFrameType, SomeValueArray]):
                             "Cannot index unlabeled index with multi-valued indexer"
                         )
                 else:
-                    labels[j] = axis_labels[idx, :]
+                    # Narwhals accepts NumPy arrays and slices as a row index, but the
+                    # type of an index array is not known here.
+                    labels[j] = axis_labels[cast(Any, idx), :]
                 value_idx = idx
 
             values = values[(slice(None),) * j + (value_idx,)]
 
         return self.from_values_and_labels(values, labels)
 
-    equals = binary.equals
+    def equals(self, other: Self, /) -> bool:
+        return binary.equals(self, other)
+
     pivot = pivot
     unpivot = unpivot
 
@@ -206,7 +211,8 @@ class EagerFrameLabeledArray(FrameLabeledArray[LabelFrameType, SomeValueArray]):
     __rpow__ = swap_args(binary.pow)
 
     # Matrix multiplication
-    __matmul__ = binary.matmul
+    def __matmul__(self, other: Self, /) -> Self:
+        return binary.matmul(self, other)
 
     # Bitwise operators
     __invert__ = unary.invert
@@ -227,8 +233,8 @@ class EagerFrameLabeledArray(FrameLabeledArray[LabelFrameType, SomeValueArray]):
     __gt__ = binary.gt
     __ge__ = binary.ge
     # Apparently __eq__ is supposed to return boolean, does Numpy break this rule too?
-    __eq__ = binary.eq  # type: ignore
-    __ne__ = binary.ne  # type: ignore
+    __eq__ = binary.eq
+    __ne__ = binary.ne
 
 
 # If JAX is installed, register as pytree.
@@ -242,7 +248,4 @@ except ImportError:
     pass
 
 
-SomeEagerFrameLabeledArray = TypeVar(
-    "SomeEagerFrameLabeledArray",
-    bound=EagerFrameLabeledArray[AnyDataFrame, AnyValueArray],
-)
+type AnyEagerFrameLabeledArray = EagerFrameLabeledArray[Any, Any]

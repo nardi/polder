@@ -6,8 +6,9 @@ implementation follows and must match the eager implementation.
 
 The plan has nine parts.
 
-1. [Current state](#current-state) lists what exists, the defects that were found, and
-   the measurements that the decisions refer to.
+1. [Progress](#progress) lists the stage branches, their pull requests and the notes for
+   the next stage. [Current state](#current-state) lists what exists, the defects that
+   were found, and the measurements that the decisions refer to.
 2. [Design decisions](#design-decisions) contains the choices that apply to both
    implementations. Each decision has its reason and the alternatives that were
    rejected.
@@ -34,6 +35,44 @@ Statements about current behavior were checked with an experiment against commit
 `array-api-strict` was checked with that package installed next to the `dev` dependency
 group. The type checker results were measured with ty 0.0.109. A code block in this plan
 is a sketch that shows a structure. It is not final code.
+
+## Progress
+
+Each stage has its own branch. The branches are stacked, so the base of each pull
+request is the branch of the previous stage. A stage is complete when its tests pass,
+`ty check --error-on-warning` reports no diagnostics and its pull request is open.
+
+| Stage | Branch                      | Base                   | Pull request                                 | Status   |
+| ----- | --------------------------- | ---------------------- | -------------------------------------------- | -------- |
+| 0     | `cleanup-python-312-typing` | `add-development-plan` | [#1](https://github.com/nardi/polder/pull/1) | Complete |
+
+### Stage 0
+
+The package requires Python 3.12, and the generics use the PEP 695 syntax. The
+`ValueArray` and `ValueNamespace` protocols are in `polder/protocols/value_array.py`.
+`namespace_of` and `set_entries` in `polder/eager/value_array.py` contain the only
+`cast` calls that connect the namespace and the `array-api-extra` types to the
+protocols. `ty check --error-on-warning` reports no diagnostics in `src` and `tests`, a
+CI job runs it, and `tests/typing` contains `assert_type` checks. The suite has 414
+passing and 55 skipped tests.
+
+The implementation differs from the text of [Cleanup](#cleanup) in five places.
+
+1. The eager `AlignmentResults` is not generic. The lazy `AlignmentResults` and
+   `ArrayAttributes` use a type parameter with the two constraints of the Narwhals frame
+   type, because a bound with a union type does not match the signatures of Narwhals.
+2. `ty` 0.0.109 overflows its stack when `isinstance` narrows a value of the protocol
+   type to `LazyFrameLabeledArray`, or a value whose type is a type variable. The helper
+   `implementation_of` in `polder/operations/implementation.py` takes an `object`, and
+   the callers do not narrow. The lazy identity overload of `convert` is left out for
+   the same reason. Stage 1 replaces both with `singledispatch`.
+3. The results of the operators and of the unary functions have the type `Unknown`,
+   because the functions that create them have no return type. The `singledispatch`
+   functions of stage 1 and stage 3 get explicit signatures.
+4. `Scalar` is a plain union and not a `type` alias, because `isinstance` does not
+   accept a `type` alias.
+5. The runtime check for NumPy and JAX arrays in `from_values_and_labels` is unchanged,
+   so D5 remains for stage 1.
 
 ## Goals from the README
 

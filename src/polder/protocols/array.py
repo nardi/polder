@@ -1,42 +1,26 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from typing import Any, Generic, Protocol, Self, TypeAlias, TypeVar, overload
+from typing import Any, Protocol, Self, overload
 
 from narwhals import DataFrame, Expr
-from typing_extensions import TypeAliasType
 
-from polder.protocols.descriptor import Descriptor
+from polder.protocols.value_array import Scalar, ValueArray
 
-AnyDataFrame: TypeAlias = DataFrame[Any]
+type AnyDataFrame = DataFrame[Any]
 
-
-class AnyArray(Protocol):
-    """A protocol that value array types have to satisfy.."""
-
-
-LabelFrameType = TypeVar("LabelFrameType", bound=AnyDataFrame, covariant=True)
-ValueArrayType = TypeVar("ValueArrayType", bound=AnyArray)
-
-
-ArrayAxisIndices = TypeAliasType(
-    "ArrayAxisIndices", int | slice | ValueArrayType, type_params=(ValueArrayType,)
-)
-LabelAxisIndices: TypeAlias = Mapping[str, Any] | Expr
-AxisIndices = TypeAliasType(
-    "AxisIndices",
-    ArrayAxisIndices[ValueArrayType] | LabelAxisIndices,
-    type_params=(ValueArrayType,),
+type ArrayAxisIndices[ValueArrayT: ValueArray] = int | slice | ValueArrayT
+type LabelAxisIndices = Mapping[str, Any] | Expr
+type AxisIndices[ValueArrayT: ValueArray] = (
+    ArrayAxisIndices[ValueArrayT] | LabelAxisIndices
 )
 
-Scalar: TypeAlias = int | float | complex | bool
-
-AxisLabelsSpecifier: TypeAlias = Sequence[str]
-AxisLabelsToPivot: TypeAlias = AxisLabelsSpecifier | Sequence[AxisLabelsSpecifier]
-AxesSlice = tuple[int, int]
+type AxisLabelsSpecifier = Sequence[str]
+type AxisLabelsToPivot = AxisLabelsSpecifier | Sequence[AxisLabelsSpecifier]
+type AxesSlice = tuple[int, int]
 
 
-class FrameLabeledArray(Generic[LabelFrameType, ValueArrayType], Protocol):
+class FrameLabeledArray[LabelFrameT: AnyDataFrame, ValueArrayT: ValueArray](Protocol):
     """The core protocol that every implementation satisfies and user code targets.
 
     A frame-labeled array is an array first, whose entries are labeled with DataFrames.
@@ -49,20 +33,22 @@ class FrameLabeledArray(Generic[LabelFrameType, ValueArrayType], Protocol):
     All arrays are immutable, so every operation returns a new array.
     """
 
-    values: Descriptor[Self, ValuesIndexer[ValueArrayType]]
-    """The value array that is being labeled. Can be any type that supports
-    the Array API. Allows Numpy-style indexing to return a part of the
-    array, which may be more efficient."""
+    @property
+    def values(self) -> ValuesIndexer[ValueArrayT]:
+        """The value array that is being labeled. Can be any type that supports
+        the Array API. Allows Numpy-style indexing to return a part of the
+        array, which may be more efficient."""
+        ...
 
     @overload
-    def labels(self, axis: int) -> LabelFrameType | None: ...
+    def labels(self, axis: int) -> LabelFrameT | None: ...
 
     @overload
-    def labels(self, axis: slice | None = ...) -> Sequence[LabelFrameType | None]: ...
+    def labels(self, axis: slice | None = ...) -> Sequence[LabelFrameT | None]: ...
 
     def labels(
         self, axis: int | slice | None = None
-    ) -> LabelFrameType | None | Sequence[LabelFrameType | None]:
+    ) -> LabelFrameT | None | Sequence[LabelFrameT | None]:
         """The labels for the value array. There is one frame per axis of the
         array, so `len(labels) == len(values.shape)`. If an axis has size 1, it
         may be unlabeled, represented by `None`. Allows returning labels for
@@ -75,7 +61,7 @@ class FrameLabeledArray(Generic[LabelFrameType, ValueArrayType], Protocol):
 
     def __getitem__(
         self,
-        indices: AxisIndices[ValueArrayType] | tuple[AxisIndices[ValueArrayType], ...],
+        indices: AxisIndices[ValueArrayT] | tuple[AxisIndices[ValueArrayT], ...],
     ) -> Self:
         """Index the array, either using numerical indices, or by filtering the
         labels.
@@ -196,12 +182,10 @@ class FrameLabeledArray(Generic[LabelFrameType, ValueArrayType], Protocol):
     def __ne__(self, other: Self | Scalar, /) -> Self: ...  # type: ignore
 
 
-AnyFrameLabeledArray: TypeAlias = FrameLabeledArray[Any, Any]
-
-SomeFrameLabeledArray = TypeVar("SomeFrameLabeledArray", bound=AnyFrameLabeledArray)
+type AnyFrameLabeledArray = FrameLabeledArray[Any, Any]
 
 
-class ValuesIndexer(Generic[ValueArrayType], Protocol):
+class ValuesIndexer[ValueArrayT: ValueArray](Protocol):
     """The type of the `values` attribute.
 
     It can be called to return the underlying value array, as in `array.values()`, or
@@ -209,13 +193,11 @@ class ValuesIndexer(Generic[ValueArrayType], Protocol):
     lets an implementation index its values without copying, the way `numpy_array[0]`
     would."""
 
-    def __call__(
-        self, *indices: ArrayAxisIndices[ValueArrayType]
-    ) -> ValueArrayType: ...
+    def __call__(self, *indices: ArrayAxisIndices[ValueArrayT]) -> ValueArrayT: ...
 
     def __getitem__(
         self,
-        indices: ArrayAxisIndices[ValueArrayType]
-        | tuple[ArrayAxisIndices[ValueArrayType], ...],
+        indices: ArrayAxisIndices[ValueArrayT]
+        | tuple[ArrayAxisIndices[ValueArrayT], ...],
         /,
-    ) -> ValueArrayType: ...
+    ) -> ValueArrayT: ...

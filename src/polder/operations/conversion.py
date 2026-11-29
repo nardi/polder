@@ -4,46 +4,30 @@ from typing import TYPE_CHECKING, Any, Literal, overload
 
 import narwhals as nw
 
-from polder.eager.value_array import NumpyArray, SomeValueArray
-
 if TYPE_CHECKING:
     import polars as pl
 
-from polder.eager.array import EagerFrameLabeledArray, SomeEagerFrameLabeledArray
-from polder.lazy.array import (
-    ExternalFrameType,
-    LazyFrameLabeledArray,
-    SomeLazyFrameLabeledArray,
-)
-from polder.protocols.array import FrameLabeledArray, LabelFrameType, ValueArrayType
+from polder.eager.array import AnyEagerFrameLabeledArray, EagerFrameLabeledArray
+from polder.lazy.array import LazyFrameLabeledArray
+from polder.operations.implementation import implementation_of
+from polder.protocols.array import AnyDataFrame, FrameLabeledArray
 from polder.protocols.implementations import (
     EAGER,
+    LAZY,
     FrameLabeledArrayImplementation,
 )
+from polder.protocols.value_array import ValueArray
 
 
+# A lazy array that is converted to the lazy implementation has no overload that returns
+# the type of the argument, because such an overload overflows the stack of ty 0.0.109.
+# The general overload for the lazy implementation below applies to it instead.
 @overload
-def convert(
-    array: SomeLazyFrameLabeledArray,
-    *,
-    implementation: Literal[FrameLabeledArrayImplementation.LAZY],
-) -> SomeLazyFrameLabeledArray: ...
-
-
-@overload
-def convert(
-    array: SomeEagerFrameLabeledArray,
+def convert[ArrayT: AnyEagerFrameLabeledArray](
+    array: ArrayT,
     *,
     implementation: Literal[FrameLabeledArrayImplementation.EAGER],
-) -> SomeEagerFrameLabeledArray: ...
-
-
-@overload
-def convert(
-    array: LazyFrameLabeledArray[ExternalFrameType, Any],
-    *,
-    implementation: Literal[FrameLabeledArrayImplementation.EAGER],
-) -> EagerFrameLabeledArray[ExternalFrameType, NumpyArray]: ...
+) -> ArrayT: ...
 
 
 if TYPE_CHECKING:
@@ -59,35 +43,27 @@ if TYPE_CHECKING:
 
 
 @overload
-def convert(
-    array: EagerFrameLabeledArray[ExternalFrameType, Any],
+def convert[ExternalFrameT: AnyDataFrame](
+    array: EagerFrameLabeledArray[ExternalFrameT, Any],
     *,
     implementation: Literal[FrameLabeledArrayImplementation.LAZY],
-) -> LazyFrameLabeledArray[ExternalFrameType, Any]: ...
+) -> LazyFrameLabeledArray[ExternalFrameT, Any]: ...
 
 
 @overload
-def convert(
-    array: FrameLabeledArray[LabelFrameType, ValueArrayType],
+def convert[LabelFrameT: AnyDataFrame](
+    array: FrameLabeledArray[LabelFrameT, Any],
     *,
     implementation: Literal[FrameLabeledArrayImplementation.LAZY],
-) -> LazyFrameLabeledArray[LabelFrameType, Any]: ...
+) -> LazyFrameLabeledArray[LabelFrameT, Any]: ...
 
 
 @overload
-def convert(
-    array: FrameLabeledArray[LabelFrameType, SomeValueArray],
+def convert[LabelFrameT: AnyDataFrame, ValueArrayT: ValueArray](
+    array: FrameLabeledArray[LabelFrameT, ValueArrayT],
     *,
     implementation: Literal[FrameLabeledArrayImplementation.EAGER],
-) -> EagerFrameLabeledArray[LabelFrameType, SomeValueArray]: ...
-
-
-@overload
-def convert(
-    array: FrameLabeledArray[LabelFrameType, Any],
-    *,
-    implementation: Literal[FrameLabeledArrayImplementation.EAGER],
-) -> EagerFrameLabeledArray[LabelFrameType, Any]: ...
+) -> EagerFrameLabeledArray[LabelFrameT, ValueArrayT]: ...
 
 
 def convert(
@@ -109,13 +85,13 @@ def convert(
     """
     match implementation:
         case FrameLabeledArrayImplementation.EAGER:
-            if isinstance(array, EagerFrameLabeledArray):
+            if implementation_of(array) == EAGER:
                 return array
             return EagerFrameLabeledArray.from_values_and_labels(
                 array.values(), array.labels()
             )
         case FrameLabeledArrayImplementation.LAZY:
-            if isinstance(array, LazyFrameLabeledArray):
+            if implementation_of(array) == LAZY:
                 return array
             return LazyFrameLabeledArray.from_values_and_labels(
                 array.values(), array.labels()

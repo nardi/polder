@@ -1,12 +1,8 @@
 from collections.abc import Callable
-from typing import Concatenate, Generic, ParamSpec, TypeVar
-
-SelfParam = TypeVar("SelfParam")
-OtherParams = ParamSpec("OtherParams")
-Return = TypeVar("Return")
+from typing import Any, Concatenate
 
 
-class BoundIndexerMethod(Generic[SelfParam, OtherParams, Return]):
+class BoundIndexerMethod[SelfParam, **OtherParams, Return]:
     __slots__ = ("_func", "_instance")
 
     _func: Callable[Concatenate[SelfParam, OtherParams], Return]
@@ -23,14 +19,16 @@ class BoundIndexerMethod(Generic[SelfParam, OtherParams, Return]):
     def __call__(self, *args: OtherParams.args, **kwargs: OtherParams.kwargs) -> Return:
         return self._func(self._instance, *args, **kwargs)
 
-    def __getitem__(self, subscript, /) -> Return:
-        # TODO: type this function properly.
+    def __getitem__(self, subscript: Any, /) -> Return:
+        # A subscript passes its entries as the positional arguments of the method. The
+        # type of the arguments depends on the method, so it is not checked here.
+        func: Callable[..., Return] = self._func
         if isinstance(subscript, tuple):
-            return self._func(self._instance, *subscript)  # type: ignore
-        return self._func(self._instance, subscript)  # type: ignore
+            return func(self._instance, *subscript)
+        return func(self._instance, subscript)
 
 
-class IndexerMethod(Generic[SelfParam, OtherParams, Return]):
+class IndexerMethod[SelfParam, **OtherParams, Return]:
     __slots__ = ("_func",)
 
     _func: Callable[Concatenate[SelfParam, OtherParams], Return]
@@ -44,7 +42,7 @@ class IndexerMethod(Generic[SelfParam, OtherParams, Return]):
         return BoundIndexerMethod(self._func, obj)
 
 
-def indexermethod(
+def indexermethod[SelfParam, **OtherParams, Return](
     f: Callable[Concatenate[SelfParam, OtherParams], Return],
 ) -> IndexerMethod[SelfParam, OtherParams, Return]:
     """A decorator that can be applied to a method to wrap it into a

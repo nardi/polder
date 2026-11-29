@@ -3,37 +3,34 @@ from __future__ import annotations
 import itertools
 import math
 from collections.abc import Mapping, Sequence
-from typing import TYPE_CHECKING, Any, TypeAlias, cast
+from typing import TYPE_CHECKING, Any, cast
 
-import array_api_extra as xpx
 import narwhals as nw
-import narwhals.typing as nwt
 import numpy as np
-from typing_extensions import TypeAliasType
 
-from polder.eager.value_array import SomeValueArray, ValueArrayNamespace
-from polder.protocols.array import AnyDataFrame
+from polder.eager.value_array import set_entries
+from polder.protocols.array import (
+    AnyDataFrame,
+    AxesSlice,
+    AxisLabelsToPivot,
+)
+from polder.protocols.value_array import ValueArray, ValueNamespace
 
 if TYPE_CHECKING:
-    from polder.eager.array import SomeEagerFrameLabeledArray
+    from polder.eager.array import AnyEagerFrameLabeledArray
 
 _NO_FILL = object()
 
-AxisLabelsSpecifier: TypeAlias = Sequence[str]
-AxisLabelsToPivot: TypeAlias = AxisLabelsSpecifier | Sequence[AxisLabelsSpecifier]
-AxesSlice = tuple[int, int]
-Labels = TypeAliasType(
-    "Labels", Sequence[nwt.DataFrameT | None], type_params=(nwt.DataFrameT,)
-)
+type AxisFrames = Sequence[AnyDataFrame | None]
 
 
-def pivot(
-    arr: SomeEagerFrameLabeledArray,
+def pivot[ArrayT: AnyEagerFrameLabeledArray](
+    arr: ArrayT,
     /,
     *,
     axis_labels_to_pivot: Mapping[int, AxisLabelsToPivot],
     fill_value: Any = _NO_FILL,
-) -> SomeEagerFrameLabeledArray:
+) -> ArrayT:
     """Pivots one or more label columns into a new axis.
 
     The `pivot` function can be used to split an axis into multiple orthogonal axes. Suppose an axis
@@ -76,14 +73,14 @@ def pivot(
     return arr.from_values_and_labels(values, labels)
 
 
-def _pivot_single_axis(
-    xp: ValueArrayNamespace[SomeValueArray],
-    values: SomeValueArray,
-    labels: Labels,
+def _pivot_single_axis[ValueArrayT: ValueArray](
+    xp: ValueNamespace[ValueArrayT],
+    values: ValueArrayT,
+    labels: AxisFrames,
     axis: int,
     pivot_spec: AxisLabelsToPivot,
     fill_value: Any,
-) -> tuple[SomeValueArray, Labels]:
+) -> tuple[ValueArrayT, AxisFrames]:
     """Pivot a single axis, potentially creating one or more new axes."""
     # Normalize pivot_spec to a list of pivot groups, each specifying columns to pivot together.
     pivot_groups = _normalize_pivot_spec(pivot_spec)
@@ -108,14 +105,14 @@ def _normalize_pivot_spec(spec: AxisLabelsToPivot) -> list[list[str]]:
     return [list(group) for group in spec]
 
 
-def _pivot_single_group(
-    xp: ValueArrayNamespace[SomeValueArray],
-    values: SomeValueArray,
-    labels: Labels,
+def _pivot_single_group[ValueArrayT: ValueArray](
+    xp: ValueNamespace[ValueArrayT],
+    values: ValueArrayT,
+    labels: AxisFrames,
     axis: int,
     pivot_cols: list[str],
     fill_value: Any,
-) -> tuple[SomeValueArray, Labels]:
+) -> tuple[ValueArrayT, AxisFrames]:
     """Pivot a single group of columns into a new axis."""
 
     labels_df = labels[axis]
@@ -173,12 +170,11 @@ def _pivot_single_group(
         value_idx_valid = np.where(missing_mask, 0, value_idx).astype(int)
         new_values = xp.take(values, xp.asarray(value_idx_valid), axis=axis)
         # Fill missing indices with `fill_value`.
-        # NOTE: the protocols from types-array-api and array-api-extra are not
-        # compatible. We just ignore the typing here for now.
-        new_values = xpx.at(new_values)[  # type: ignore
-            (slice(None),) * axis + (missing_idx[:, 0], missing_idx[:, 1])
-        ].set(fill_value)
-        new_values = cast(SomeValueArray, new_values)
+        new_values = set_entries(
+            new_values,
+            (slice(None),) * axis + (missing_idx[:, 0], missing_idx[:, 1]),
+            fill_value,
+        )
     else:
         # All combinations present, just index the values array.
         value_idx_valid = value_idx.astype(int)
@@ -190,12 +186,12 @@ def _pivot_single_group(
     return new_values, new_labels
 
 
-def unpivot(
-    arr: SomeEagerFrameLabeledArray,
+def unpivot[ArrayT: AnyEagerFrameLabeledArray](
+    arr: ArrayT,
     /,
     *,
     axes_to_merge: Sequence[AxesSlice],
-) -> SomeEagerFrameLabeledArray:
+) -> ArrayT:
     """Merge multiple consecutive axes into one.
 
     The reverse of the `pivot` operation, as that splits a single axis into

@@ -1,21 +1,21 @@
 from collections.abc import Iterable
-from typing import TypeAlias, cast
+from typing import cast
 
 from polder.eager.align import align as eager_align
 from polder.eager.array import EagerFrameLabeledArray
 from polder.lazy.align import align as lazy_align
 from polder.lazy.array import LazyFrameLabeledArray
-from polder.protocols.array import SomeFrameLabeledArray
+from polder.protocols.array import AnyFrameLabeledArray
 
-AxisNumbers: TypeAlias = tuple[int, ...]
+type AxisNumbers = tuple[int, ...]
 """A set of axes to align over the provided arrays."""
 
 
-def align(
-    *arrays: SomeFrameLabeledArray,
+def align[ArrayT: AnyFrameLabeledArray](
+    *arrays: ArrayT,
     axes: Iterable[AxisNumbers] | None = None,
     check_only: bool = False,
-) -> tuple[SomeFrameLabeledArray, ...]:
+) -> tuple[ArrayT, ...]:
     """Aligns a number of frame-labeled arrays along all axes. The alignment rules are as follows:
 
     1. All arrays must have the same number of axes.
@@ -37,7 +37,7 @@ def align(
     if all(isinstance(arr, EagerFrameLabeledArray) for arr in arrays):
         eager_arrays = cast(tuple[EagerFrameLabeledArray, ...], arrays)
         return cast(
-            tuple[SomeFrameLabeledArray, ...],
+            tuple[ArrayT, ...],
             eager_align(
                 *eager_arrays,
                 axes=axes,
@@ -48,7 +48,7 @@ def align(
     if all(isinstance(arr, LazyFrameLabeledArray) for arr in arrays):
         lazy_arrays = cast(tuple[LazyFrameLabeledArray, ...], arrays)
         return cast(
-            tuple[SomeFrameLabeledArray, ...],
+            tuple[ArrayT, ...],
             lazy_align(
                 *lazy_arrays,
                 axes=axes,
