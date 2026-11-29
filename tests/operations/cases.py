@@ -56,13 +56,6 @@ class Case:
     """Whether the values of the result are defined and compared with the reference."""
 
 
-# The unary functions that the lazy implementation supports.
-_LAZY_UNARY = {
-    "pos", "neg", "abs_", "invert", "bitwise_invert", "ceil", "cos", "exp", "expm1",
-    "floor", "isfinite", "isnan", "log", "log2", "log10", "logical_not", "reciprocal",
-    "round_", "signbit", "sin", "sqrt", "square",
-}  # fmt: skip
-
 _UNARY_REFERENCE: dict[str, Callable[..., Any]] = {
     "pos": np.positive,
     "neg": np.negative,
@@ -106,7 +99,8 @@ def _unary_cases() -> list[Case]:
                 function=getattr(pld, public_name),
                 reference=reference,
                 domain=_UNARY_DOMAIN.get(name, "any"),
-                lazy=name in _LAZY_UNARY and _UNARY_DOMAIN.get(name) != "complex",
+                # Lazy arrays have no complex values.
+                lazy=_UNARY_DOMAIN.get(name) != "complex",
             )
         )
     return cases
@@ -175,6 +169,7 @@ def _binary_cases() -> list[Case]:
             shapes=shapes,
             axes=axes,
             result_axes=result_axes,
+            lazy=True,
         )
         for prefix, function in (
             ("operator_", operator.matmul),

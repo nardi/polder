@@ -69,3 +69,19 @@ def take_positions(positions: Any, size: int) -> np.ndarray:
             f"The indices of `take` are outside of an axis with {size} entries."
         )
     return np.where(array < 0, array + size, array)
+
+
+def expand_ellipsis(indices: tuple[Any, ...], n_axes: int) -> tuple[Any, ...]:
+    """Replace an `...` in an index tuple by the `slice(None)` entries that fill the
+    remaining axes."""
+    positions = [i for i, index in enumerate(indices) if index is Ellipsis]
+    if not positions:
+        return indices
+    if len(positions) > 1:
+        raise IndexError("An index can have only one ellipsis.")
+    n_consumed = sum(
+        1 for index in indices if index is not None and index is not Ellipsis
+    )
+    fill = (slice(None),) * max(n_axes - n_consumed, 0)
+    (position,) = positions
+    return indices[:position] + fill + indices[position + 1 :]

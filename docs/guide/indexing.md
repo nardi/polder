@@ -4,10 +4,14 @@ Indexing a frame-labeled array follows NumPy-style indexing, and extends it so t
 also select along an axis by filtering its labels. The two styles can be mixed in a single
 indexing expression, one entry per axis, just as with a NumPy array.
 
-!!! note "Eager only for now"
+!!! note "Lazy arrays"
 
-    Indexing is currently supported on [eager arrays](eager-arrays.md). To index a
-    lazy array, [convert](conversion.md) it to the eager implementation first.
+    A [lazy array](lazy-arrays.md) supports all of these index types. The index adds a
+    join to the plan, and it does not compute anything. An index that depends on the
+    data, such as an integer outside of its axis, raises an `IndexError` when the array
+    is computed, for example in `values()`. A negative position, a negative slice bound
+    and a negative step need the size of the axis, which the plan reads from the shape
+    frame.
 
 Given an N-dimensional array, there are five ways to index it.
 

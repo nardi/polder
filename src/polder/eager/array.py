@@ -23,7 +23,11 @@ import polder.eager.reductions as reductions
 import polder.eager.unary as unary
 import polder.operations.align as operation_align
 from polder.eager.align import align
-from polder.eager.indexing import concrete_positions, contiguous_slice
+from polder.eager.indexing import (
+    concrete_positions,
+    contiguous_slice,
+    expand_ellipsis,
+)
 from polder.eager.labels import Labels
 from polder.eager.pivot import pivot, unpivot
 from polder.eager.value_array import index_axis, namespace_of
@@ -37,22 +41,6 @@ from polder.protocols.array import (
 )
 from polder.protocols.value_array import Scalar, ValueArray, ValueNamespace
 from polder.utils.indexer import indexermethod
-
-
-def _expand_ellipsis(indices: tuple[Any, ...], n_axes: int) -> tuple[Any, ...]:
-    """Replace an `...` in an index tuple by the `slice(None)` entries that fill the
-    remaining axes."""
-    positions = [i for i, index in enumerate(indices) if index is Ellipsis]
-    if not positions:
-        return indices
-    if len(positions) > 1:
-        raise IndexError("An index can have only one ellipsis.")
-    n_consumed = sum(
-        1 for index in indices if index is not None and index is not Ellipsis
-    )
-    fill = (slice(None),) * max(n_axes - n_consumed, 0)
-    (position,) = positions
-    return indices[:position] + fill + indices[position + 1 :]
 
 
 @dataclass(frozen=True, eq=False, slots=True)
@@ -203,7 +191,7 @@ class EagerFrameLabeledArray[LabelFrameT: AnyDataFrame, ValueArrayT: ValueArray]
 
         if not isinstance(indices, tuple):
             indices = (indices,)
-        indices = _expand_ellipsis(indices, len(self._labels))
+        indices = expand_ellipsis(indices, len(self._labels))
 
         labels = list(self._labels)
         values = self._values
