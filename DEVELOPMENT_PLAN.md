@@ -50,6 +50,7 @@ request is the branch of the previous stage. A stage is complete when its tests 
 | 3     | `add-elementwise-functions`        | `add-accessors-and-conversions`    | [#4](https://github.com/nardi/polder/pull/4) | Complete |
 | 4     | `add-reductions`                   | `add-elementwise-functions`        | [#5](https://github.com/nardi/polder/pull/5) | Complete |
 | 5     | `add-axis-manipulation`            | `add-reductions`                   | [#6](https://github.com/nardi/polder/pull/6) | Complete |
+| 6     | `add-diff-function`                | `add-axis-manipulation`            | [#7](https://github.com/nardi/polder/pull/7) | Complete |
 
 ### Stage 0
 
@@ -234,6 +235,20 @@ places.
    `expected_labels` for functions whose labels are not a renaming of the input labels.
    `unstack` and `broadcast_arrays` return tuples, so they are in `EXCLUDED` and are
    tested in `tests/operations/test_axes.py`.
+
+### Stage 6
+
+`diff` is in the eager implementation, with the module `polder/eager/difference.py` and
+the stub in `polder/operations/difference.py`. The lazy implementation has no `diff`
+yet. The suite has 2250 passing and 73 skipped tests.
+
+The implementation follows the text of [Stage 6](#stage-6-shape-changes). The result has
+the sorted order of the label rows, and the function does not copy the values when the
+axis is sorted already. The three case table entries use `build_labels` and
+`expected_labels`, because the label columns of the differenced axis must be numeric.
+`n=0` returns the same array, and an `n` that is larger than the axis gives an axis of
+size 0. The Hypothesis test in `tests/operations/test_diff.py` checks the invariance
+under the stored order.
 
 ## Goals from the README
 
