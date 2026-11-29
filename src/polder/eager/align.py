@@ -5,10 +5,12 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 
 import numpy as np
 
-from polder.eager.labels import labels_are_equal
+from polder.config import auto_align
+from polder.eager.labels import Labels, labels_are_equal
 from polder.eager.value_array import index_axis
 from polder.exceptions import DuplicateLabelError, LabelAlignmentError
 from polder.protocols.array import AnyDataFrame
+from polder.protocols.value_array import Scalar
 from polder.utils.axis import normalize_axis
 
 if TYPE_CHECKING:
@@ -227,3 +229,58 @@ def align[ArrayT: AnyEagerFrameLabeledArray](
             arrays, all_labels, all_values, changed, strict=True
         )
     )
+
+
+class AlignedOperands[ArrayT: AnyEagerFrameLabeledArray](NamedTuple):
+    """The operands of an elementwise operation after alignment."""
+
+    values: list[Any]
+    """The value array of each array operand, and each scalar operand as it was."""
+    labels: Labels[Any]
+    """The labels of the result."""
+    array: ArrayT
+    """The first array operand. Its class and its array namespace create the result."""
+
+
+def combined_labels(*arrays: AnyEagerFrameLabeledArray) -> Labels[Any]:
+    """Return the labels of the result of an operation on aligned arrays.
+
+    An unlabeled axis takes the labels of another operand. The container of the labels of
+    an operand is returned when it already has the right frames, so that the frame
+    objects and the container stay the same objects."""
+    frames = tuple(
+        next((frame for frame in axis_frames if frame is not None), None)
+        for axis_frames in zip(*(array._labels for array in arrays), strict=True)
+    )
+    for array in arrays:
+        if all(a is b for a, b in zip(frames, array._labels, strict=True)):
+            return array._labels
+    return Labels(frames)
+
+
+def align_operands[ArrayT: AnyEagerFrameLabeledArray](
+    *operands: ArrayT | Scalar,
+) -> AlignedOperands[ArrayT]:
+    """Align the array operands of an elementwise operation and pass scalars through.
+
+    The `auto_align` setting decides whether the arrays are aligned or only checked. At
+    least one operand must be an array, and a `None` operand is left out by the caller.
+
+    Raises:
+        LabelAlignmentError: If the labels of the arrays do not align.
+    """
+    # The array module imports this module, so the import cannot be at the top.
+    from polder.eager.array import EagerFrameLabeledArray
+
+    arrays = [
+        operand for operand in operands if isinstance(operand, EagerFrameLabeledArray)
+    ]
+    aligned_arrays = align(*arrays, check_only=not auto_align())
+    aligned = iter(aligned_arrays)
+    values = [
+        next(aligned)._values
+        if isinstance(operand, EagerFrameLabeledArray)
+        else operand
+        for operand in operands
+    ]
+    return AlignedOperands(values, combined_labels(*aligned_arrays), aligned_arrays[0])

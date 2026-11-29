@@ -21,13 +21,18 @@ from .cases import (
 )
 
 
+def _domain(case: Case, input_index: int) -> str:
+    """The domain of the values of one input of a case."""
+    return case.domains[input_index] if case.domains else case.domain
+
+
 def _build_inputs(
     case: Case, value_array_type: ValueArrayType = ValueArrayType.NUMPY, seed: int = 0
 ):
     """Make the NumPy values and the frame-labeled arrays that a case calls its
     function with."""
     numpy_values = [
-        make_values(case.domain, shape, seed, binary_index=i)
+        make_values(_domain(case, i), shape, seed, binary_index=i)
         for i, shape in enumerate(case.shapes)
     ]
     arrays = [
@@ -73,7 +78,7 @@ def test_reference(case: Case, value_array_type):
 def test_reference_lazy(case: Case):
     """The lazy implementation gives the same values and labels."""
     numpy_values = [
-        make_values(case.domain, shape, 0, binary_index=i)
+        make_values(_domain(case, i), shape, 0, binary_index=i)
         for i, shape in enumerate(case.shapes)
     ]
     arrays = [
@@ -87,19 +92,22 @@ def test_reference_lazy(case: Case):
     assert Labels(result.labels()) == Labels(expected.labels())
 
 
-@pytest.mark.parametrize("case", [c for c in CASES if c.arity == 2], ids=_case_id)
+@pytest.mark.parametrize("case", [c for c in CASES if c.arity >= 2], ids=_case_id)
 def test_shuffled_labels(case: Case, value_array_type):
     """The result does not change when the labels of an operand are in another order,
     because the operands are aligned."""
     _, arrays = _build_inputs(case, value_array_type)
     expected = case.function(*arrays)
 
-    # Reverse the order of the entries along the axes of the second operand. The labels
-    # move with the entries.
-    other = arrays[1]
-    reversed_index = tuple(np.arange(size)[::-1] for size in other.shape()) or ()
-    shuffled_other = other[reversed_index] if reversed_index else other
-    result = case.function(arrays[0], shuffled_other)
+    # Change the order of the entries along the axes of each operand after the first, in
+    # another way for each operand. The labels move with the entries.
+    shuffled = [arrays[0]]
+    for position, other in enumerate(arrays[1:], start=1):
+        order = tuple(
+            np.roll(np.arange(size)[::-1], position) for size in other.shape()
+        )
+        shuffled.append(other[order] if order else other)
+    result = case.function(*shuffled)
 
     # The order of the entries of the result can differ, so compare after alignment.
     aligned_result, aligned_expected = pld.align(result, expected)
@@ -150,7 +158,5 @@ def test_jit(case: Case):
 def test_all_public_functions_have_a_case():
     """Each public name has an entry in the table or a reason to be excluded."""
     tested = {case.name for case in CASES} | set(EXCLUDED)
-    # The matmul entries are tested through the operator.
-    tested |= {"matmul"}
     missing = [name for name in pld.__all__ if name not in tested]
     assert not missing, f"Public names without a case or a reason: {missing}"

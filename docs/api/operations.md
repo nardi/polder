@@ -81,6 +81,73 @@ The *Lazy* column says "yes" where a lazy implementation exists today.
 | `bitwise_invert(arr)` | Bitwise inversion, named form. | yes |
 | `logical_not(arr)` | Logical NOT. | yes |
 
+## Functions with more than one operand
+
+Each binary operator has a function form with the name of the array API. The functions
+`atan2`, `hypot`, `copysign`, `logaddexp`, `maximum`, `minimum`, `nextafter`, `logical_and`,
+`logical_or` and `logical_xor` have no operator. An operand is an array or a Python scalar,
+and at least one operand must be an array. The arrays are aligned as in a binary operator.
+A scalar is passed to the array library as it is, so it takes the data type of the array.
+The builtin `pow` has the name `pow_` in `polder.operations`, and the package exports it as
+`pld.pow`.
+
+| Function | Meaning | Operator | Lazy |
+| --- | --- | --- | --- |
+| `add(x1, x2)` | Sum. | `+` | yes |
+| `subtract(x1, x2)` | Difference. | `-` | yes |
+| `multiply(x1, x2)` | Product. | `*` | yes |
+| `divide(x1, x2)` | True division. | `/` | yes |
+| `floor_divide(x1, x2)` | Division rounded down. | `//` | yes |
+| `remainder(x1, x2)` | Remainder of the floor division. | `%` | yes |
+| `pow(x1, x2)` | Power. | `**` | yes |
+| `bitwise_and(x1, x2)`, `bitwise_or(x1, x2)`, `bitwise_xor(x1, x2)` | Bitwise operations. | `&`, `\|`, `^` | no |
+| `bitwise_left_shift(x1, x2)`, `bitwise_right_shift(x1, x2)` | Shifts. | `<<`, `>>` | no |
+| `less(x1, x2)`, `less_equal(x1, x2)`, `greater(x1, x2)`, `greater_equal(x1, x2)` | Comparisons. | `<`, `<=`, `>`, `>=` | yes |
+| `equal(x1, x2)`, `not_equal(x1, x2)` | Equality. | `==`, `!=` | yes |
+| `atan2`, `hypot`, `copysign`, `logaddexp`, `nextafter` | Floating point functions. | none | no |
+| `maximum`, `minimum` | Larger and smaller entry. | none | no |
+| `logical_and`, `logical_or`, `logical_xor` | Logical operations. | none | no |
+
+The function `where(condition, x1, x2)` chooses entries from two arrays, and
+`clip(x, min, max)` limits the entries to a range. They align all their array operands.
+
+```python
+import numpy as np
+import polars as pl
+
+import polder as pld
+
+x = pld.from_values_and_labels(np.array([1.0, 5.0, 9.0]), [pl.DataFrame({"i": [0, 1, 2]})])
+
+assert pld.maximum(x, 4.0).values().tolist() == [4.0, 5.0, 9.0]
+assert pld.where(x > 4.0, x, 0.0).values().tolist() == [0.0, 5.0, 9.0]
+assert pld.clip(x, min=2.0, max=6.0).values().tolist() == [2.0, 5.0, 6.0]
+```
+
+## Applying a function to the values
+
+`map_elementwise` applies a function that polder does not wrap, such as a function from
+`jax.scipy.special`. The function is called one time with the aligned value arrays, and it
+must act on each entry alone. polder cannot check this in general, so the labels of the
+result are only correct for such a function.
+
+```{.python continuation}
+import jax.numpy as jnp
+
+y = pld.from_values_and_labels(jnp.array([0.5, 1.0, 1.5]), [pl.DataFrame({"i": [0, 1, 2]})])
+z = pld.map_elementwise(jnp.sin, y)
+assert z.labels(0).columns == ["i"]
+```
+
+For a function that is not elementwise, call it on `array.values()` and create a new array
+with `from_values_and_labels`. The code then states the labels.
+
+::: polder.operations.binary.map_elementwise
+
+::: polder.operations.binary.where
+
+::: polder.operations.binary.clip
+
 ## Alignment
 
 The `align` function reorders arrays so that their labels match. See

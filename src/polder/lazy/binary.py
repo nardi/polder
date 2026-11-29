@@ -2,13 +2,16 @@ from __future__ import annotations
 
 import operator
 from collections.abc import Callable
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Any, cast
 
 import narwhals as nw
 import numpy as np
 
+import polder.operations.binary as operation_module
+import polder.operations.dispatch as dispatch
 from polder.lazy.align import align
 from polder.protocols.value_array import Scalar
+from polder.utils.scalars import is_scalar
 
 if TYPE_CHECKING:
     from polder.lazy.array import AnyLazyFrameLabeledArray
@@ -45,16 +48,15 @@ def _generate_binop(op: Callable[[nw.Expr, nw.Expr], nw.Expr]):
         ):
             left_array = left
             right_array = right
-        elif isinstance(left, LazyFrameLabeledArray) and isinstance(right, Scalar):
+        elif isinstance(left, LazyFrameLabeledArray) and is_scalar(right):
             left_array = left
             right_array = upcast_scalar(left, right)
-        elif isinstance(right, LazyFrameLabeledArray) and isinstance(left, Scalar):
+        elif isinstance(right, LazyFrameLabeledArray) and is_scalar(left):
             left_array = upcast_scalar(right, left)
             right_array = right
         else:
-            raise NotImplementedError(
-                "Cannot perform binary array operation without any arrays."
-            )
+            # Python then tries the reflected method of the other operand.
+            return NotImplemented
 
         left_array, right_array = align(left_array, right_array)
 
@@ -151,3 +153,37 @@ gt = _generate_binop(operator.gt)
 ge = _generate_binop(operator.ge)
 eq = _generate_binop(operator.eq)
 ne = _generate_binop(operator.ne)
+
+
+# The existing lazy functions, by their names in the array API. The other functions of
+# the array API have no lazy implementation yet.
+_FUNCTIONS: dict[str, Callable[..., Any]] = {
+    "add": add,
+    "subtract": sub,
+    "multiply": mul,
+    "divide": truediv,
+    "floor_divide": floordiv,
+    "remainder": mod,
+    "pow_": pow,
+    "bitwise_and": and_,
+    "bitwise_or": or_,
+    "bitwise_xor": xor,
+    "bitwise_left_shift": lshift,
+    "bitwise_right_shift": rshift,
+    "less": lt,
+    "less_equal": le,
+    "greater": gt,
+    "greater_equal": ge,
+    "equal": eq,
+    "not_equal": ne,
+}
+
+
+def register_operations(array_class: type) -> None:
+    """Register the functions for the lazy array class."""
+    for name, operation in _FUNCTIONS.items():
+        dispatch.register(
+            getattr(operation_module, name),
+            array_class,
+            dispatch.function_form(name, operation),
+        )

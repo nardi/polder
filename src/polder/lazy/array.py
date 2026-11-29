@@ -476,4 +476,5 @@ type AnyLazyFrameLabeledArray = LazyFrameLabeledArray[Any, Any]
 
 # Register the operations that dispatch on the array class.
 unary.register_operations(LazyFrameLabeledArray)
+binary.register_operations(LazyFrameLabeledArray)
 operation_align.register(LazyFrameLabeledArray, align)

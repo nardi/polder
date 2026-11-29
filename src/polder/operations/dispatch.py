@@ -21,15 +21,24 @@ def dispatched[Operation: Callable[..., Any]](stub: Operation) -> Operation:
     cannot express the type variables of the signature."""
     name = getattr(stub, "__name__", "operation").removesuffix("_")
 
-    @singledispatch
-    def default(array: Any, /, *args: Any, **kwargs: Any) -> Any:
+    def missing(*args: Any, **kwargs: Any) -> Any:
         raise NotImplementedError(
-            f"`{name}` is not implemented for {type(array).__name__}."
+            f"`{name}` is not implemented for "
+            f"{', '.join(type(argument).__name__ for argument in args)}."
         )
 
+    default = singledispatch(missing)
+
     @functools.wraps(stub)
-    def operation(array: Any, /, *args: Any, **kwargs: Any) -> Any:
-        return default(array, *args, **kwargs)
+    def operation(*args: Any, **kwargs: Any) -> Any:
+        # The first argument is not always an array. A function can start with a scalar or a
+        # function, so the operation dispatches on the first argument that has a
+        # registered implementation.
+        for argument in args:
+            implementation = default.dispatch(type(argument))
+            if implementation is not missing:
+                return implementation(*args, **kwargs)
+        return missing(*args, **kwargs)
 
     # The registry is stored on the function, for `register`.
     setattr(operation, "_dispatch", default)
@@ -41,3 +50,24 @@ def register(
 ) -> None:
     """Register the implementation of an operation for an array class."""
     getattr(operation, "_dispatch").register(array_class, implementation)
+
+
+def function_form(
+    name: str, operator_function: Callable[..., Any]
+) -> Callable[..., Any]:
+    """Return the function form of an operator function.
+
+    An operator function returns `NotImplemented` for an operand of another type, so that
+    Python can try the reflected method of the other operand. A function has no other
+    operand to try, so the function form raises a `TypeError` instead."""
+
+    def function(*operands: Any) -> Any:
+        result = operator_function(*operands)
+        if result is NotImplemented:
+            raise TypeError(
+                f"Unsupported operand types for `{name.removesuffix('_')}`: "
+                f"{', '.join(type(operand).__name__ for operand in operands)}."
+            )
+        return result
+
+    return function
