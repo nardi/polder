@@ -8,9 +8,11 @@ from polder.eager.labels import Labels
 from ..utils import generate_random_array
 
 
-@pytest.fixture(params=[pld.EAGER, pld.LAZY], ids=["eager", "lazy"])
+@pytest.fixture(
+    params=[pld.EAGER, pld.LAZY, pld.DEFERRED], ids=["eager", "lazy", "deferred"]
+)
 def implementation(request):
-    """Run a test with both implementations."""
+    """Run a test with each implementation."""
     return request.param
 
 
@@ -173,3 +175,15 @@ def test_mapping_indexing_multiple_columns_partial(implementation):
         and result_labels_0.item() == "b"
     )
     np.testing.assert_array_almost_equal(result.values(), values[1:2, :])
+
+
+def test_positions_with_negative_entries(implementation):
+    """A negative position counts from the end of the axis."""
+    values = np.arange(12.0).reshape(4, 3)
+    labels = [pl.DataFrame({"x": range(4)}), pl.DataFrame({"y": [10, 20, 30]})]
+    array = pld.from_values_and_labels(values, labels, implementation=implementation)
+    result = array[np.array([-1, 0])]
+    np.testing.assert_array_equal(result.values(), values[[-1, 0]])
+    assert result.labels(0).to_dict(as_series=False) == {"x": [3, 0]}
+    with pytest.raises(IndexError):
+        array[np.array([-5])].values()

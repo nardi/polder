@@ -8,7 +8,7 @@ import pytest
 
 import polder as pld
 from polder.eager.labels import Labels
-from polder.protocols.implementations import EAGER, LAZY
+from polder.protocols.implementations import DEFERRED, EAGER, LAZY
 
 from ..utils import ValueArrayType, cast_value_array
 from .cases import (
@@ -149,6 +149,50 @@ def _check_lazy_reference(case: Case, frame_backend):
     assert _label_contents(result) == _label_contents(expected)
     # The data type is the data type of the eager implementation.
     assert result.values().dtype == expected.values().dtype
+
+
+def _check_deferred_reference(case: Case, frame_backend, value_array_type):
+    numpy_values = [
+        make_values(_domain(case, i), shape, 0, binary_index=i)
+        for i, shape in enumerate(case.shapes)
+    ]
+    arrays = [
+        pld.from_values_and_labels(
+            cast_value_array(values, value_array_type),
+            frame_backend.labels(make_labels(case, i)),
+            implementation=DEFERRED,
+            **frame_backend.lazy_arguments(),
+        )
+        for i, values in enumerate(numpy_values)
+    ]
+    result = case.function(*arrays)
+    if case.check_values:
+        _assert_values_close(result.values(), case.reference(*numpy_values))
+    else:
+        assert result.shape() == case.reference(*numpy_values).shape
+    eager_arrays = [pld.convert(array, implementation=EAGER) for array in arrays]
+    expected = case.function(*eager_arrays)
+    assert _label_contents(result) == _label_contents(expected)
+    assert result.values().dtype == expected.values().dtype
+
+
+@pytest.mark.parametrize("case", CASES, ids=_case_id)
+def test_reference_deferred(case: Case, frame_backend):
+    """The deferred implementation gives the same values and labels as the eager
+    implementation, for each type of label frame and each lazy engine."""
+    _check_deferred_reference(case, frame_backend, ValueArrayType.NUMPY)
+
+
+@pytest.mark.parametrize("case", CASES, ids=_case_id)
+def test_reference_deferred_values(case: Case, value_array_type):
+    """The deferred implementation keeps the type of the value array."""
+    numpy_values, arrays = _build_inputs(case, value_array_type)
+    deferred = [pld.convert(array, implementation=DEFERRED) for array in arrays]
+    result = case.function(*deferred)
+    if case.check_values:
+        _assert_values_close(result.values(), case.reference(*numpy_values))
+    assert isinstance(result.values(), value_array_type.value)
+    _assert_labels_equal(result, make_result_labels(case))
 
 
 @pytest.mark.parametrize("case", [c for c in CASES if c.arity >= 2], ids=_case_id)
