@@ -32,7 +32,7 @@ class Case:
     """The range of the values of each input, when they differ."""
     shapes: tuple[tuple[int, ...], ...] = ((4, 3),)
     """The shape of each input."""
-    axes: tuple[tuple[str, ...], ...] | None = None
+    axes: tuple[tuple[str | None, ...], ...] | None = None
     """The name of each axis of each input. Axes with the same name have the same labels.
     The default gives each input the names `a`, `b`, `c`, and so on."""
     result_axes: tuple[str | None, ...] | None = None
@@ -41,6 +41,13 @@ class Case:
     covers: str | None = None
     """The name of the public function that the case tests, when it differs from the name
     of the case."""
+    build_labels: Callable[[int], list[pl.DataFrame | None]] | None = None
+    """A function that makes the label frames of an input, instead of the names in `axes`."""
+    expected_labels: (
+        Callable[[list[list[pl.DataFrame | None]]], list[pl.DataFrame | None]] | None
+    ) = None
+    """A function that makes the label frames of the result from the label frames of the
+    inputs, instead of the names in `result_axes`."""
     lazy: bool = False
     """Whether the lazy implementation supports the function."""
     jit: bool = True
@@ -359,6 +366,140 @@ def _position_and_cumulative_cases() -> list[Case]:
     return cases
 
 
+def _axis_cases() -> list[Case]:
+    """The functions that change the order, the number or the selection of the axes."""
+
+    def rows(frame: pl.DataFrame | None, positions) -> pl.DataFrame:
+        assert frame is not None
+        return frame[np.asarray(positions)]
+
+    return [
+        Case(
+            name="permute_dims",
+            function=lambda x: pld.permute_dims(x, (2, 0, 1)),
+            reference=lambda v: np.transpose(v, (2, 0, 1)),
+            shapes=((2, 3, 4),),
+            axes=(("a", "b", "c"),),
+            result_axes=("c", "a", "b"),
+        ),
+        Case(
+            name="moveaxis",
+            function=lambda x: pld.moveaxis(x, 0, -1),
+            reference=lambda v: np.moveaxis(v, 0, -1),
+            shapes=((2, 3, 4),),
+            axes=(("a", "b", "c"),),
+            result_axes=("b", "c", "a"),
+        ),
+        Case(
+            name="matrix_transpose",
+            function=pld.matrix_transpose,
+            reference=lambda v: np.swapaxes(v, -1, -2),
+            shapes=((2, 3, 4),),
+            axes=(("a", "b", "c"),),
+            result_axes=("a", "c", "b"),
+        ),
+        Case(
+            name="expand_dims",
+            function=lambda x: pld.expand_dims(x, axis=1),
+            reference=lambda v: np.expand_dims(v, 1),
+            axes=(("a", "b"),),
+            result_axes=("a", None, "b"),
+        ),
+        Case(
+            name="squeeze",
+            function=lambda x: pld.squeeze(x, axis=1),
+            reference=lambda v: np.squeeze(v, axis=1),
+            shapes=((2, 1, 3),),
+            axes=(("a", None, "b"),),
+            result_axes=("a", "b"),
+        ),
+        Case(
+            name="flip",
+            function=lambda x: pld.flip(x, axis=1),
+            reference=lambda v: np.flip(v, axis=1),
+            shapes=((2, 3, 4),),
+            axes=(("a", "b", "c"),),
+            expected_labels=lambda inputs: [
+                inputs[0][0],
+                rows(inputs[0][1], [2, 1, 0]),
+                inputs[0][2],
+            ],
+        ),
+        Case(
+            name="roll",
+            function=lambda x: pld.roll(x, (1, -1), axis=(0, 2)),
+            reference=lambda v: np.roll(v, (1, -1), axis=(0, 2)),
+            shapes=((2, 3, 4),),
+            axes=(("a", "b", "c"),),
+            expected_labels=lambda inputs: [
+                rows(inputs[0][0], [1, 0]),
+                inputs[0][1],
+                rows(inputs[0][2], [1, 2, 3, 0]),
+            ],
+        ),
+        Case(
+            name="take",
+            function=lambda x: pld.take(x, np.array([2, 0]), axis=1),
+            reference=lambda v: np.take(v, [2, 0], axis=1),
+            shapes=((2, 3, 4),),
+            axes=(("a", "b", "c"),),
+            expected_labels=lambda inputs: [
+                inputs[0][0],
+                rows(inputs[0][1], [2, 0]),
+                inputs[0][2],
+            ],
+        ),
+        Case(
+            name="sort_by_labels",
+            function=lambda x: pld.sort_by_labels(x, 1, "b_id", descending=True),
+            reference=lambda v: np.flip(v, axis=1),
+            shapes=((2, 3, 4),),
+            axes=(("a", "b", "c"),),
+            expected_labels=lambda inputs: [
+                inputs[0][0],
+                rows(inputs[0][1], [2, 1, 0]),
+                inputs[0][2],
+            ],
+        ),
+        Case(
+            name="concat",
+            function=lambda x, y: pld.concat([x, y], axis=0),
+            reference=lambda x, y: np.concatenate([x, y], axis=0),
+            arity=2,
+            shapes=((2, 3), (4, 3)),
+            build_labels=lambda i: [
+                pl.DataFrame({
+                    "a_id": np.arange(2) if i == 0 else np.arange(4) + 2,
+                    "a_label": [f"a{j}" for j in (range(2) if i == 0 else range(2, 6))],
+                }),
+                make_axis_labels("b", 3),
+            ],
+            expected_labels=lambda inputs: [
+                pl.concat([
+                    rows(inputs[0][0], [0, 1]),
+                    rows(inputs[1][0], [0, 1, 2, 3]),
+                ]),
+                inputs[0][1],
+            ],
+        ),
+        Case(
+            name="stack",
+            function=lambda x, y: pld.stack(
+                [x, y], labels=make_axis_labels("k", 2), axis=1
+            ),
+            reference=lambda x, y: np.stack([x, y], axis=1),
+            arity=2,
+            shapes=((2, 3), (2, 3)),
+            axes=(("a", "b"), ("a", "b")),
+            expected_labels=lambda inputs: [
+                inputs[0][0],
+                make_axis_labels("k", 2),
+                inputs[0][1],
+            ],
+        ),
+    ]
+
+
 def _accessor_cases() -> list[Case]:
     """The functions of stage 2, which create an array from one array."""
     return [
@@ -416,6 +557,7 @@ CASES: list[Case] = (
     + _binary_cases()
     + _function_cases()
     + _accessor_cases()
+    + _axis_cases()
     + _reduction_cases()
     + _position_and_cumulative_cases()
 )
@@ -434,6 +576,8 @@ EXCLUDED: dict[str, str] = {
     "from_values_and_labels": "Tested in `test_creation.py`.",
     "convert": "Tested in `test_conversion.py`.",
     "align": "Tested in `test_align.py`.",
+    "unstack": "Returns a tuple of arrays. Tested in `test_axes.py`.",
+    "broadcast_arrays": "Returns a tuple of arrays. Tested in `test_axes.py`.",
 }
 
 
@@ -477,7 +621,7 @@ def make_values(
 AXIS_NAMES = ("a", "b", "c", "d")
 
 
-def input_axes(case: Case) -> tuple[tuple[str, ...], ...]:
+def input_axes(case: Case) -> tuple[tuple[str | None, ...], ...]:
     """The names of the axes of each input of a case."""
     if case.axes is not None:
         return case.axes
@@ -494,7 +638,8 @@ def axis_sizes(case: Case) -> dict[str, int]:
     sizes: dict[str, int] = {}
     for names, shape in zip(input_axes(case), case.shapes, strict=True):
         for name, size in zip(names, shape, strict=True):
-            sizes[name] = size
+            if name is not None:
+                sizes[name] = size
     return sizes
 
 
@@ -507,16 +652,23 @@ def make_axis_labels(name: str, size: int) -> pl.DataFrame:
     })
 
 
-def make_labels(case: Case, input_index: int) -> list[pl.DataFrame]:
+def make_labels(case: Case, input_index: int) -> list[pl.DataFrame | None]:
     """Make one label frame per axis of an input of a case."""
+    if case.build_labels is not None:
+        return case.build_labels(input_index)
     sizes = axis_sizes(case)
     return [
-        make_axis_labels(name, sizes[name]) for name in input_axes(case)[input_index]
+        make_axis_labels(name, sizes[name]) if name is not None else None
+        for name in input_axes(case)[input_index]
     ]
 
 
 def make_result_labels(case: Case) -> list[pl.DataFrame | None]:
     """Make the label frames that the result of a case has."""
+    if case.expected_labels is not None:
+        return case.expected_labels([
+            make_labels(case, i) for i in range(len(case.shapes))
+        ])
     sizes = axis_sizes(case)
     return [
         make_axis_labels(name, sizes[name]) if name is not None else None

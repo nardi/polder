@@ -163,6 +163,37 @@ class ValueNamespace[ArrayT: ValueArray](Protocol):
         self, x: ArrayT, /, *, axis: int | tuple[int, ...] | None = None
     ) -> ArrayT: ...
 
+    def moveaxis(
+        self,
+        x: ArrayT,
+        source: int | tuple[int, ...],
+        destination: int | tuple[int, ...],
+        /,
+    ) -> ArrayT: ...
+
+    def expand_dims(self, x: ArrayT, /, *, axis: int = 0) -> ArrayT: ...
+
+    def squeeze(self, x: ArrayT, /, axis: int | tuple[int, ...]) -> ArrayT: ...
+
+    def roll(
+        self,
+        x: ArrayT,
+        /,
+        shift: int | tuple[int, ...],
+        *,
+        axis: int | tuple[int, ...] | None = None,
+    ) -> ArrayT: ...
+
+    def concat(
+        self, arrays: tuple[ArrayT, ...] | list[ArrayT], /, *, axis: int | None = 0
+    ) -> ArrayT: ...
+
+    def stack(
+        self, arrays: tuple[ArrayT, ...] | list[ArrayT], /, *, axis: int = 0
+    ) -> ArrayT: ...
+
+    def broadcast_arrays(self, *arrays: ArrayT) -> list[ArrayT]: ...
+
     # Reductions.
     def sum(
         self,

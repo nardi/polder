@@ -8,9 +8,29 @@ modules of the operations do not import the implementations."""
 from __future__ import annotations
 
 import functools
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from functools import singledispatch
 from typing import Any, cast
+
+
+def _candidates(args: tuple[Any, ...]) -> Iterator[Any]:
+    """Yield the arguments that can decide the implementation of an operation, in order.
+
+    A function such as `concat` has a list of arrays as its first argument, so the entries
+    of a list or a tuple are candidates as well."""
+    for argument in args:
+        yield argument
+        if isinstance(argument, (list, tuple)):
+            yield from argument
+
+
+def _describe(argument: Any) -> str:
+    """Return the type of an argument for an error message. The message names the types
+    of the entries of a list or a tuple."""
+    if isinstance(argument, (list, tuple)):
+        entry_types = sorted({type(entry).__name__ for entry in argument})
+        return f"{type(argument).__name__}[{', '.join(entry_types)}]"
+    return type(argument).__name__
 
 
 def dispatched[Operation: Callable[..., Any]](stub: Operation) -> Operation:
@@ -22,9 +42,11 @@ def dispatched[Operation: Callable[..., Any]](stub: Operation) -> Operation:
     name = getattr(stub, "__name__", "operation").removesuffix("_")
 
     def missing(*args: Any, **kwargs: Any) -> Any:
+        if not args or (isinstance(args[0], (list, tuple)) and not args[0]):
+            raise ValueError(f"`{name}` needs at least one array.")
         raise NotImplementedError(
             f"`{name}` is not implemented for "
-            f"{', '.join(type(argument).__name__ for argument in args)}."
+            f"{', '.join(_describe(argument) for argument in args)}."
         )
 
     default = singledispatch(missing)
@@ -34,7 +56,7 @@ def dispatched[Operation: Callable[..., Any]](stub: Operation) -> Operation:
         # The first argument is not always an array. A function can start with a scalar or a
         # function, so the operation dispatches on the first argument that has a
         # registered implementation.
-        for argument in args:
+        for argument in _candidates(args):
             implementation = default.dispatch(type(argument))
             if implementation is not missing:
                 return implementation(*args, **kwargs)

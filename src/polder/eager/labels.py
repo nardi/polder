@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+from collections.abc import Iterable
+from typing import Any
+
+from polder.exceptions import DuplicateLabelError
 from polder.protocols.array import AnyDataFrame
 
 
@@ -51,7 +55,64 @@ class Labels[LabelFrameT: AnyDataFrame](tuple[LabelFrameT | None, ...]):
     Two `Labels` objects are equal when their frames have the same columns in the same
     order and the same rows. A frame that is the same object in both is equal without a
     comparison of the rows. This keeps the equality cheap when `jax.jit` compares the
-    labels of a call with the labels of the cache."""
+    labels of a call with the labels of the cache.
+
+    The object also stores which frames are known to have unique rows, see
+    `ensure_unique`. This state is not part of the equality or the hash, so it does not
+    change the cache of `jax.jit`. A frame is immutable, so the state cannot become
+    stale."""
+
+    _unique_frame_ids: set[int]
+
+    def __new__(
+        cls,
+        frames: Iterable[LabelFrameT | None] = (),
+        *,
+        unique_axes: Iterable[int] = (),
+    ) -> Labels[LabelFrameT]:
+        """Create the labels from one frame or `None` for each axis. The axes in
+        `unique_axes` are known to have unique rows."""
+        self = super().__new__(cls, frames)
+        self._unique_frame_ids = {
+            id(self[axis]) for axis in unique_axes if self[axis] is not None
+        }
+        return self
+
+    @classmethod
+    def derive(
+        cls,
+        frames: Iterable[LabelFrameT | None],
+        *sources: Labels[Any],
+        unique_axes: Iterable[int] = (),
+    ) -> Labels[LabelFrameT]:
+        """Create labels from frames of other labels.
+
+        A frame that is the same object as a frame that a source knows to be unique is
+        unique here too. The axes in `unique_axes` are also unique, for frames that
+        an operation derived from unique frames, such as a selection of their rows."""
+        labels = cls(frames, unique_axes=unique_axes)
+        for source in sources:
+            labels._unique_frame_ids |= {
+                id(frame)
+                for frame in labels
+                if frame is not None and id(frame) in source._unique_frame_ids
+            }
+        return labels
+
+    def known_unique(self, axis: int) -> bool:
+        """Whether the rows of the frame of an axis are known to be unique."""
+        frame = self[axis]
+        return frame is not None and id(frame) in self._unique_frame_ids
+
+    def unique_axes(self) -> list[int]:
+        """The axes with a frame that is known to have unique rows."""
+        return [axis for axis in range(len(self)) if self.known_unique(axis)]
+
+    def mark_unique(self, axis: int) -> None:
+        """Record that the rows of the frame of an axis are unique."""
+        frame = self[axis]
+        if frame is not None:
+            self._unique_frame_ids.add(id(frame))
 
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, Labels):
@@ -87,3 +148,24 @@ class Labels[LabelFrameT: AnyDataFrame](tuple[LabelFrameT | None, ...]):
         hash_proxy = tuple(hash_labels(axis_labels) for axis_labels in self)
 
         return hash(hash_proxy)
+
+
+def ensure_unique(labels: Labels[Any], axis: int) -> None:
+    """Check that the rows of the frame of an axis are unique, unless the labels already
+    know this.
+
+    A check that passes is stored in `labels`, so it runs one time for each frame. The
+    check costs about as much as a join, so it runs only where an operation needs unique
+    rows, such as an alignment that joins and `pivot`.
+
+    Raises:
+        DuplicateLabelError: If a row is repeated.
+    """
+    frame = labels[axis]
+    if frame is None or labels.known_unique(axis) or not frame.columns:
+        return
+    if frame.is_duplicated().any():
+        raise DuplicateLabelError(
+            f"The labels of axis {axis} have a repeated row, but the rows must be unique."
+        )
+    labels.mark_unique(axis)
