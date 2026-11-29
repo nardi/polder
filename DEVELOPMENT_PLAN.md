@@ -42,9 +42,10 @@ Each stage has its own branch. The branches are stacked, so the base of each pul
 request is the branch of the previous stage. A stage is complete when its tests pass,
 `ty check --error-on-warning` reports no diagnostics and its pull request is open.
 
-| Stage | Branch                      | Base                   | Pull request                                 | Status   |
-| ----- | --------------------------- | ---------------------- | -------------------------------------------- | -------- |
-| 0     | `cleanup-python-312-typing` | `add-development-plan` | [#1](https://github.com/nardi/polder/pull/1) | Complete |
+| Stage | Branch                             | Base                        | Pull request                                 | Status   |
+| ----- | ---------------------------------- | --------------------------- | -------------------------------------------- | -------- |
+| 0     | `cleanup-python-312-typing`        | `add-development-plan`      | [#1](https://github.com/nardi/polder/pull/1) | Complete |
+| 1     | `fix-defects-backend-independence` | `cleanup-python-312-typing` | [#2](https://github.com/nardi/polder/pull/2) | Complete |
 
 ### Stage 0
 
@@ -73,6 +74,49 @@ The implementation differs from the text of [Cleanup](#cleanup) in five places.
    accept a `type` alias.
 5. The runtime check for NumPy and JAX arrays in `from_values_and_labels` is unchanged,
    so D5 remains for stage 1.
+
+### Stage 1
+
+D1 to D10 and D17 to D21 are corrected. Each defect has a regression test with its
+identifier in the test name, in `tests/operations/test_defects.py`. The suite has 1041
+passing and 69 skipped tests, and `array-api-strict` is in the `value_array_type`
+fixture. `benchmarks/run.py` and a weekly workflow measure the scaling. At 1 000 000
+entries, `x + x` takes 0.77 ms against 40 ms before, and `x + y` with equal label rows
+takes 2.2 ms against 43 ms. A call of a jitted function in a chain takes 0.35 ms against
+156 ms, and `x + x` with 1 000 entries takes 13 µs against 1056 µs.
+
+The implementation differs from the text of
+[Stage 1](#stage-1-defects-and-backend-independence) in nine places.
+
+1. `labels_are_equal` compares the column order too, unless the argument
+   `ignore_column_order` is `True`. Alignment passes `True`, and `Labels.__eq__` does
+   not. A comparison of columns that raises an error counts as not equal, because the
+   error type depends on the backend.
+2. `Labels` has a `__ne__` method, because the `__ne__` of a tuple compares the frames
+   with `==`. The `__hash__` method used a list and raised `TypeError`. It uses a tuple.
+3. The join of the alignment also checks that the join has no more rows than the
+   reference. A repeated row raises `DuplicateLabelError`. This is part of the check for
+   unique labels from stage 5, which still has to add the stored state.
+4. `matmul` promotes a vector with `array[None, :]` and `array[:, None]`, aligns the
+   contracted axis and the stack axes with `align`, and calls `xp.matmul`. It removes
+   the promoted axes afterwards.
+5. A full slice in `__getitem__` does not index the label frame or the values.
+6. `ArrayAxisIndices` is `SupportsIndex | slice | EllipsisType | None | ValueArrayT`.
+7. The operators are explicit methods of `EagerFrameLabeledArray` and
+   `LazyFrameLabeledArray`, so that their results have types. A unary operation has the
+   protocol `UnaryOperation`, and the `singledispatch` registration is done at the end
+   of the module of each array class with `register_operations` and
+   `operations.align.register`.
+8. `pivot` fills missing entries with `where` and not with `xpx.at`, so the helper
+   `set_entries` is removed. `implementation_of` stays in
+   `polder/operations/implementation.py` for `convert`.
+9. The root package exports `abs` and `round`, and no longer exports `abs_` and
+   `round_`. The `polder.operations.unary` module keeps the names with an underscore.
+
+For the next stage, `ValueNamespace` in `polder/protocols/value_array.py` must get each
+namespace function that a new function calls. A new function also needs an entry in
+`CASES` in `tests/operations/cases.py`, or an entry in `EXCLUDED` with a reason. The
+test `test_all_public_functions_have_a_case` fails otherwise.
 
 ## Goals from the README
 
