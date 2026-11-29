@@ -47,6 +47,7 @@ request is the branch of the previous stage. A stage is complete when its tests 
 | 0     | `cleanup-python-312-typing`        | `add-development-plan`             | [#1](https://github.com/nardi/polder/pull/1) | Complete |
 | 1     | `fix-defects-backend-independence` | `cleanup-python-312-typing`        | [#2](https://github.com/nardi/polder/pull/2) | Complete |
 | 2     | `add-accessors-and-conversions`    | `fix-defects-backend-independence` | [#3](https://github.com/nardi/polder/pull/3) | Complete |
+| 3     | `add-elementwise-functions`        | `add-accessors-and-conversions`    | [#4](https://github.com/nardi/polder/pull/4) | Complete |
 
 ### Stage 0
 
@@ -146,6 +147,30 @@ An array with dimensions now raises `TypeError` for `bool(array)`, and an array 
 zero dimensions converts to a Python scalar. A case in `tests/operations/cases.py` has
 the fields `check_values` and `jit`. `empty_like` has `check_values=False`, because its
 values are not defined.
+
+### Stage 3
+
+The function forms, the new binary functions, `clip`, `where` and `map_elementwise` are
+in the eager implementation. The lazy implementation has the function forms of its
+existing operators. The suite has 1602 passing and 73 skipped tests.
+
+The implementation differs from the text of [Stage 3](#stage-3-elementwise-functions) in
+five places.
+
+1. An operation dispatches on the first argument that has a registered implementation
+   and not on the first argument. A call such as `pld.add(1, array)` then works.
+2. The function forms are in `polder/eager/binary.py` and `polder/lazy/binary.py`.
+   `dispatch.function_form` turns the `NotImplemented` result of an operator function
+   into a `TypeError`. The lazy binary operators return `NotImplemented` for an unknown
+   operand, as the eager operators do.
+3. The stub of `map_elementwise` is in `polder/operations/binary.py`, and its eager
+   implementation is in `polder/eager/map.py`.
+4. `is_scalar` in `polder/utils/scalars.py` is the check for a Python or NumPy scalar.
+   `array_equal` compares arrays that cannot be NaN without `isnan`, because
+   `array-api-strict` rejects `isnan` for booleans.
+5. A case in `tests/operations/cases.py` has a field `domains` for inputs with different
+   ranges. The cases of the operators have the prefix `operator_`. The shuffle test
+   changes the order of each operand after the first in another way.
 
 ## Goals from the README
 

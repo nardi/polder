@@ -43,7 +43,10 @@ def array_equal[ArrayT: ValueArray](
     if a1.shape != a2.shape:
         return False
 
-    if not equal_nan:
+    # Only floating point and complex numbers can be NaN. The array API defines `isnan` for
+    # numeric arrays only, so other arrays are compared as they are.
+    can_be_nan = xp.isdtype(a1.dtype, ("real floating", "complex floating"))
+    if not equal_nan or not can_be_nan:
         return bool(xp.all(xp.equal(a1, a2)))
 
     if a1 is a2:

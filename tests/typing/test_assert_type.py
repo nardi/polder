@@ -97,3 +97,15 @@ def test_accessors_and_conversions():
     assert_type(pld.astype(array, np.float32), expected)
     assert_type(pld.zeros_like(array), expected)
     assert_type(pld.full_like(array, 1.0), expected)
+
+
+def test_elementwise_functions_keep_the_array_type():
+    array = pld.from_values_and_labels(NUMPY_VALUES, [LABELS])
+    expected = EagerFrameLabeledArray[PolarsLabels, NumpyArray]
+    assert_type(pld.add(array, array), expected)
+    assert_type(pld.add(1.0, array), expected)
+    assert_type(pld.atan2(array, 2), expected)
+    assert_type(pld.pow(array, 2), expected)
+    assert_type(pld.where(array > 1.0, array, 0.0), expected)
+    assert_type(pld.clip(array, min=0.0), expected)
+    assert_type(pld.map_elementwise(np.sin, array), expected)

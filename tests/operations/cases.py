@@ -28,6 +28,8 @@ class Case:
     arity: int = 1
     domain: str = "any"
     """The range of the input values. See `make_values`."""
+    domains: tuple[str, ...] | None = None
+    """The range of the values of each input, when they differ."""
     shapes: tuple[tuple[int, ...], ...] = ((4, 3),)
     """The shape of each input."""
     axes: tuple[tuple[str, ...], ...] | None = None
@@ -124,7 +126,7 @@ _BINARY_OPERATORS: dict[str, tuple[Callable[..., Any], str, bool]] = {
 def _binary_cases() -> list[Case]:
     cases = [
         Case(
-            name=name,
+            name=f"operator_{name}",
             function=function,
             reference=function,
             arity=2,
@@ -162,6 +164,80 @@ def _binary_cases() -> list[Case]:
             result_axes=result_axes,
         )
         for name, (shapes, axes, result_axes) in matmul_shapes.items()
+    ]
+    return cases
+
+
+# The binary functions by their names in the array API, with the domain of their inputs and
+# whether the lazy implementation has them.
+_BINARY_FUNCTIONS: dict[str, tuple[str, bool]] = {
+    "add": ("positive", True),
+    "subtract": ("positive", True),
+    "multiply": ("positive", True),
+    "divide": ("positive", True),
+    "floor_divide": ("positive", True),
+    "remainder": ("positive", True),
+    "pow": ("positive", True),
+    "bitwise_and": ("integer", False),
+    "bitwise_or": ("integer", False),
+    "bitwise_xor": ("integer", False),
+    "bitwise_left_shift": ("shift", False),
+    "bitwise_right_shift": ("shift", False),
+    "less": ("positive", True),
+    "less_equal": ("positive", True),
+    "greater": ("positive", True),
+    "greater_equal": ("positive", True),
+    "equal": ("positive", True),
+    "not_equal": ("positive", True),
+    "atan2": ("any", False),
+    "hypot": ("any", False),
+    "copysign": ("any", False),
+    "logaddexp": ("small", False),
+    "maximum": ("any", False),
+    "minimum": ("any", False),
+    "nextafter": ("any", False),
+    "logical_and": ("bool", False),
+    "logical_or": ("bool", False),
+    "logical_xor": ("bool", False),
+}
+
+
+def _function_cases() -> list[Case]:
+    """The binary functions, and the functions with more than two operands."""
+    cases = [
+        Case(
+            name=name,
+            function=getattr(pld, name),
+            reference=getattr(np, name),
+            arity=2,
+            domain=domain,
+            shapes=((4, 3), (4, 3)),
+            lazy=lazy,
+        )
+        for name, (domain, lazy) in _BINARY_FUNCTIONS.items()
+    ]
+    cases += [
+        Case(
+            name="where",
+            function=pld.where,
+            reference=np.where,
+            arity=3,
+            domains=("bool", "positive", "positive"),
+            shapes=((4, 3), (4, 3), (4, 3)),
+        ),
+        Case(
+            name="clip",
+            function=lambda x, low, high: pld.clip(x, low, high),
+            reference=np.clip,
+            arity=3,
+            domains=("any", "low", "high"),
+            shapes=((4, 3), (4, 3), (4, 3)),
+        ),
+        Case(
+            name="map_elementwise",
+            function=lambda a: pld.map_elementwise(a.array_namespace.sin, a),
+            reference=np.sin,
+        ),
     ]
     return cases
 
@@ -218,7 +294,9 @@ def _accessor_cases() -> list[Case]:
     ]
 
 
-CASES: list[Case] = _unary_cases() + _binary_cases() + _accessor_cases()
+CASES: list[Case] = (
+    _unary_cases() + _binary_cases() + _function_cases() + _accessor_cases()
+)
 
 # Public names that have no entry in the table, each with the reason.
 EXCLUDED: dict[str, str] = {
@@ -254,6 +332,10 @@ def make_values(
             values = rng.uniform(1.1, 4.0, size)
         case "positive":
             values = rng.uniform(0.5, 4.0, size)
+        case "low":
+            values = rng.uniform(-3.0, -1.0, size)
+        case "high":
+            values = rng.uniform(1.0, 3.0, size)
         case "integer":
             values = rng.integers(0, 8, size).astype(np.int32)
         case "shift":
