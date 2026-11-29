@@ -35,10 +35,11 @@ def native_function(frame: Any, name: str) -> tuple[ModuleType, Any] | None:
     return (module, function) if function is not None else None
 
 
-def apply_to_value[FrameT: (nw.DataFrame[Any], nw.LazyFrame[Any])](
-    frame: FrameT, name: str
+def apply_to_columns[FrameT: (nw.DataFrame[Any], nw.LazyFrame[Any])](
+    frame: FrameT, name: str, columns: list[str], *, output: str = "value"
 ) -> FrameT:
-    """Apply the native expression `name` to the column `value` of a frame.
+    """Apply the native expression `name` to columns of a frame, and store the result in
+    the column `output`.
 
     Raises:
         NotImplementedError: If the backend of the frame has no function for `name`.
@@ -51,7 +52,37 @@ def apply_to_value[FrameT: (nw.DataFrame[Any], nw.LazyFrame[Any])](
             "implementation with `convert`."
         )
     module, function = found
-    native = module.with_column(
-        frame.to_native(), "value", function(module.column("value"))
+    expression = function(*[module.column(column) for column in columns])
+    return nw.from_native(module.with_column(frame.to_native(), output, expression))
+
+
+def apply_to_value[FrameT: (nw.DataFrame[Any], nw.LazyFrame[Any])](
+    frame: FrameT, name: str
+) -> FrameT:
+    """Apply the native expression `name` to the column `value` of a frame."""
+    return apply_to_columns(frame, name, ["value"])
+
+
+def apply_group_aggregate[FrameT: (nw.DataFrame[Any], nw.LazyFrame[Any])](
+    frame: FrameT, name: str, keys: list[str], column: str = "value"
+) -> FrameT:
+    """Aggregate a column with the native aggregation `name`, for each group of `keys`.
+
+    The result has the key columns and the column `value`. Without keys the result has one
+    row.
+
+    Raises:
+        NotImplementedError: If the backend of the frame has no function for `name`.
+    """
+    found = native_function(frame, name)
+    if found is None:
+        raise NotImplementedError(
+            f"The backend {frame.implementation} of the lazy array has no "
+            f"implementation of `{name}`. Convert the array to the eager "
+            "implementation with `convert`."
+        )
+    module, function = found
+    expression = function(module.column(column))
+    return nw.from_native(
+        module.aggregate(frame.to_native(), keys, expression, "value")
     )
-    return nw.from_native(native)

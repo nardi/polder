@@ -84,11 +84,16 @@ def test_reference_lazy(case: Case):
         pld.from_values_and_labels(values, make_labels(case, i), implementation=LAZY)
         for i, values in enumerate(numpy_values)
     ]
-    result = case.function(*arrays)
-    _assert_values_close(result.values(), case.reference(*numpy_values))
+    result = (case.lazy_function or case.function)(*arrays)
+    if case.check_values:
+        _assert_values_close(result.values(), case.reference(*numpy_values))
+    else:
+        assert result.shape() == case.reference(*numpy_values).shape
     eager_arrays = [pld.convert(array, implementation=EAGER) for array in arrays]
     expected = case.function(*eager_arrays)
     assert Labels(result.labels()) == Labels(expected.labels())
+    # The data type is the data type of the eager implementation.
+    assert result.values().dtype == expected.values().dtype
 
 
 @pytest.mark.parametrize("case", [c for c in CASES if c.arity >= 2], ids=_case_id)

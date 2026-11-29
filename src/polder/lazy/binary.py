@@ -2,19 +2,16 @@ from __future__ import annotations
 
 import operator
 from collections.abc import Callable
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any
 
 import narwhals as nw
 import numpy as np
 
 import polder.operations.binary as operation_module
 import polder.operations.dispatch as dispatch
-from polder.config import auto_align
-from polder.lazy.align import align
-from polder.lazy.checks import merge_checks
-from polder.lazy.dtypes import cast_like_numpy, numpy_dtype
+from polder.lazy.elementwise import elementwise
+from polder.lazy.native import apply_to_columns
 from polder.protocols.value_array import Scalar
-from polder.utils.scalars import is_scalar
 
 if TYPE_CHECKING:
     from polder.lazy.array import AnyLazyFrameLabeledArray
@@ -33,136 +30,31 @@ def _generate_binop(
         right: ArrayT | Scalar,
         /,
     ) -> ArrayT:
-        from polder.lazy.array import LazyFrameLabeledArray
-
-        if isinstance(left, LazyFrameLabeledArray) and isinstance(
-            right, LazyFrameLabeledArray
-        ):
-            return _combine_arrays(left, right, op, numpy_function)
-        if isinstance(left, LazyFrameLabeledArray) and is_scalar(right):
-            return _apply_scalar(left, right, op, numpy_function, scalar_first=False)
-        if isinstance(right, LazyFrameLabeledArray) and is_scalar(left):
-            return _apply_scalar(right, left, op, numpy_function, scalar_first=True)
-        # Python then tries the reflected method of the other operand.
-        return NotImplemented
+        # Python then tries the reflected method of the other operand, when this
+        # returns `NotImplemented`.
+        return elementwise([left, right], lambda e: op(*e), numpy_function)
 
     return _perform_binop
 
 
-def _value_dtype(array: AnyLazyFrameLabeledArray) -> np.dtype[Any]:
-    """The NumPy data type of the values of a lazy array."""
-    return numpy_dtype(array._values.collect_schema()["value"])
+def _generate_native_binop(name: str, numpy_function: Callable[..., Any]):
+    """Generate a binary operation from the native expression `name` of the backend. See
+    `polder.lazy.native`."""
 
-
-def _apply_scalar[ArrayT: AnyLazyFrameLabeledArray](
-    array: ArrayT,
-    scalar: Scalar,
-    op: Callable[[nw.Expr, nw.Expr], nw.Expr],
-    numpy_function: Callable[..., Any],
-    *,
-    scalar_first: bool,
-) -> ArrayT:
-    """Apply an operation to an array and a scalar, with the scalar as a literal in the
-    expression. No join is necessary, and the labels and the shape do not change."""
-    operands = (
-        (scalar, _value_dtype(array)) if scalar_first else (_value_dtype(array), scalar)
-    )
-    column = nw.col("value")
-    if isinstance(scalar, complex):
-        raise NotImplementedError("Lazy arrays do not support complex-valued scalars.")
-    literal = nw.lit(scalar)
-    expression = op(literal, column) if scalar_first else op(column, literal)
-    values = array._values.with_columns(
-        cast_like_numpy(expression, numpy_function, *operands).alias("value")
-    )
-    return array._replace(_values=values)
-
-
-def _combine_arrays[ArrayT: AnyLazyFrameLabeledArray](
-    left: ArrayT,
-    right: ArrayT,
-    op: Callable[[nw.Expr, nw.Expr], nw.Expr],
-    numpy_function: Callable[..., Any],
-) -> ArrayT:
-    """Apply an operation to two aligned arrays.
-
-    The result contains the checks of both operands and the checks of the alignment."""
-    dtypes = (_value_dtype(left), _value_dtype(right))
-    left_array, right_array = align(left, right, check_only=not auto_align())
-
-    n_dims = left_array._n_dims
-    indexed_labels = tuple(
-        l1 if l1 is not None else l2
-        for l1, l2 in zip(
-            left_array._indexed_labels, right_array._indexed_labels, strict=True
-        )
-    )
-
-    shape = left_array._shape.join(
-        right_array._shape,
-        on="axis",
-        how="inner",
-    ).select("axis", nw.max_horizontal("size", "size_right").alias("size"))
-
-    # Keep track of which axes are unlabeled and will be broadcasted, and
-    # exclude those from the join columns.
-    unlabeled_axes = [
-        (l1 is None, l2 is None)
-        for l1, l2 in zip(
-            left_array._indexed_labels, right_array._indexed_labels, strict=True
-        )
-    ]
-    broadcasted_axes = [
-        i
-        for i, (left_unlabeled, right_unlabeled) in enumerate(unlabeled_axes)
-        if left_unlabeled or right_unlabeled
-    ]
-    aligned_axis_columns = [
-        f"__index{i}" for i in range(n_dims) if i not in broadcasted_axes
-    ]
-
-    # Combine the values in both arrays. The arrays with zero dimensions have a
-    # placeholder column instead of index columns, which joins as a cross join.
-    if aligned_axis_columns:
-        values = left_array._values.join(
-            right_array._values,
-            on=aligned_axis_columns,
-            how="inner",
-        )
-    else:
-        values = left_array._values.join(
-            right_array._values,
-            how="cross",
+    def _perform_binop[ArrayT: AnyLazyFrameLabeledArray](
+        left: ArrayT | Scalar,
+        right: ArrayT | Scalar,
+        /,
+    ) -> ArrayT:
+        return elementwise(
+            [left, right],
+            None,
+            numpy_function,
+            native=lambda frame, columns: apply_to_columns(frame, name, columns),
         )
 
-    # Pick a single set of indices for the values.
-    values = values.select(
-        *(["__placeholder"] if n_dims == 0 else []),
-        *[
-            # For each axis, take the indices of the left array, unless that
-            # is an unlabeled axis. In that case it is either broadcasted
-            # over the right axis, or both are unlabeled. In both cases it
-            # is then fine to pick the right indices.
-            f"__index{i}"
-            if not left_unlabeled
-            else nw.col(f"__index{i}_right").alias(f"__index{i}")
-            for i, (left_unlabeled, _) in enumerate(unlabeled_axes)
-        ],
-        # Apply the operator to the two value columns, in the data type of the eager
-        # implementation.
-        cast_like_numpy(
-            op(nw.col("value"), nw.col("value_right")), numpy_function, *dtypes
-        ).alias("value"),
-    )
-    return cast(
-        ArrayT,
-        left_array._replace(
-            _indexed_labels=indexed_labels,
-            _values=values,
-            _shape=shape,
-            _checks=merge_checks(left_array._checks, right_array._checks),
-        ),
-    )
+    _perform_binop.__name__ = name
+    return _perform_binop
 
 
 # Arithmetic operators
@@ -191,8 +83,90 @@ eq = _generate_binop(operator.eq, np.equal)
 ne = _generate_binop(operator.ne, np.not_equal)
 
 
-# The existing lazy functions, by their names in the array API. The other functions of
-# the array API have no lazy implementation yet.
+# Functions without an operator. Narwhals has no expression for `atan2`. The others are
+# derived. A `NaN` is larger than all numbers in Polars, so the minimum and the maximum
+# test for it first. The sign of a zero is not known to the comparison with 0, so
+# `copysign` of a negative zero is wrong.
+atan2 = _generate_native_binop("atan2", np.arctan2)
+
+
+def _hypot(x: nw.Expr, y: nw.Expr) -> nw.Expr:
+    """The length of the vector, scaled by the larger entry against an overflow."""
+    x, y = x.cast(nw.Float64).abs(), y.cast(nw.Float64).abs()
+    largest = nw.max_horizontal(x, y)
+    infinite = (~x.is_finite() & ~x.is_nan()) | (~y.is_finite() & ~y.is_nan())
+    return (
+        nw
+        .when(infinite)
+        .then(float("inf"))
+        .otherwise(
+            nw
+            .when(largest == 0)
+            .then(0.0)
+            .otherwise(largest * ((x / largest) ** 2 + (y / largest) ** 2).sqrt())
+        )
+    )
+
+
+def _with_nan(op: Callable[[nw.Expr, nw.Expr], nw.Expr]):
+    """A comparison function that returns a `NaN` when an operand is a `NaN`."""
+
+    def apply(x: nw.Expr, y: nw.Expr) -> nw.Expr:
+        return nw.when(x.is_nan() | y.is_nan()).then(float("nan")).otherwise(op(x, y))
+
+    return apply
+
+
+hypot = _generate_binop(_hypot, np.hypot)
+copysign = _generate_binop(
+    lambda x, y: nw.when(y < 0).then(0 - x.abs()).otherwise(x.abs()), np.copysign
+)
+logaddexp = _generate_binop(
+    lambda x, y: (
+        nw
+        .when(x == y)
+        .then(x + float(np.log(2)))
+        .otherwise(nw.max_horizontal(x, y) + (1 + (0 - (x - y).abs()).exp()).log())
+    ),
+    np.logaddexp,
+)
+maximum = _generate_binop(_with_nan(lambda x, y: nw.max_horizontal(x, y)), np.maximum)
+minimum = _generate_binop(_with_nan(lambda x, y: nw.min_horizontal(x, y)), np.minimum)
+logical_and = _generate_binop(operator.and_, np.logical_and)
+logical_or = _generate_binop(operator.or_, np.logical_or)
+logical_xor = _generate_binop(lambda a, b: (a | b) & ~(a & b), np.logical_xor)
+
+
+def where[ArrayT: AnyLazyFrameLabeledArray](
+    condition: ArrayT, x1: ArrayT | Scalar, x2: ArrayT | Scalar, /
+) -> ArrayT:
+    """Choose the entries of `x1` where `condition` is true and the entries of `x2`
+    elsewhere, after alignment of the three operands."""
+    return elementwise(
+        [condition, x1, x2],
+        lambda e: nw.when(e[0]).then(e[1]).otherwise(e[2]),
+        np.where,
+    )
+
+
+def clip[ArrayT: AnyLazyFrameLabeledArray](
+    x: ArrayT, /, min: ArrayT | Scalar | None = None, max: ArrayT | Scalar | None = None
+) -> ArrayT:
+    """Limit the entries of `x` to the range from `min` to `max`, after alignment of the
+    operands. A limit that is `None` is not applied."""
+    limits = [limit for limit in (min, max) if limit is not None]
+
+    def build(expressions: list[nw.Expr]) -> nw.Expr:
+        values = iter(expressions[1:])
+        lower = next(values) if min is not None else None
+        upper = next(values) if max is not None else None
+        return expressions[0].clip(lower, upper)
+
+    return elementwise([x, *limits], build, np.clip)
+
+
+# The lazy functions, by their names in the array API. `nextafter` has no lazy
+# implementation, because no backend has a function for it.
 _FUNCTIONS: dict[str, Callable[..., Any]] = {
     "add": add,
     "subtract": sub,
@@ -212,6 +186,15 @@ _FUNCTIONS: dict[str, Callable[..., Any]] = {
     "greater_equal": ge,
     "equal": eq,
     "not_equal": ne,
+    "atan2": atan2,
+    "hypot": hypot,
+    "copysign": copysign,
+    "logaddexp": logaddexp,
+    "maximum": maximum,
+    "minimum": minimum,
+    "logical_and": logical_and,
+    "logical_or": logical_or,
+    "logical_xor": logical_xor,
 }
 
 
@@ -223,3 +206,5 @@ def register_operations(array_class: type) -> None:
             array_class,
             dispatch.function_form(name, operation),
         )
+    dispatch.register(operation_module.where, array_class, where)
+    dispatch.register(operation_module.clip, array_class, clip)

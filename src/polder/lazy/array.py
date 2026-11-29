@@ -13,7 +13,9 @@ import narwhals as nw
 import numpy as np
 
 import polder.lazy.binary as binary
+import polder.lazy.data_types as data_types
 import polder.lazy.products as products
+import polder.lazy.reductions as reductions
 import polder.lazy.unary as unary
 import polder.operations.align as operation_align
 from polder.config import use_eager_evaluation_for_lazy_arrays
@@ -586,6 +588,8 @@ type AnyLazyFrameLabeledArray = LazyFrameLabeledArray[Any, Any]
 unary.register_operations(LazyFrameLabeledArray)
 binary.register_operations(LazyFrameLabeledArray)
 products.register_operations(LazyFrameLabeledArray)
+reductions.register_operations(LazyFrameLabeledArray)
+data_types.register_operations(LazyFrameLabeledArray)
 operation_align.register(LazyFrameLabeledArray, align)
 
 

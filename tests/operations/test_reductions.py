@@ -351,11 +351,3 @@ def test_reductions_to_a_zero_dimensional_array():
     kept = pld.sum(array, keepdims=True)
     assert kept.shape() == (1,)
     assert kept.labels(0) is None
-
-
-def test_lazy_arrays_have_no_reductions_yet():
-    lazy = pld.from_values_and_labels(
-        np.arange(4.0), [pl.DataFrame({"i": np.arange(4)})], implementation=pld.LAZY
-    )
-    with pytest.raises(NotImplementedError, match="LazyFrameLabeledArray"):
-        pld.sum(lazy)

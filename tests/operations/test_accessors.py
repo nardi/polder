@@ -221,19 +221,3 @@ def test_like_functions_keep_the_label_objects():
     assert pld.zeros_like(array)._labels is array._labels
     assert pld.astype(array, np.float32)._labels is array._labels
     assert array.T.T.labels(0) is array.labels(0)
-
-
-@pytest.mark.parametrize(
-    "function",
-    [
-        lambda a: pld.astype(a, np.float32),
-        lambda a: pld.to_device(a, "cpu"),
-        pld.zeros_like,
-        pld.ones_like,
-        pld.empty_like,
-        lambda a: pld.full_like(a, 1.0),
-    ],
-)
-def test_lazy_arrays_have_no_implementation_yet(function):
-    with pytest.raises(NotImplementedError, match="LazyFrameLabeledArray"):
-        function(_array(implementation=LAZY))

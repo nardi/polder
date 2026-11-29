@@ -50,6 +50,9 @@ class Case:
     inputs, instead of the names in `result_axes`."""
     lazy: bool = False
     """Whether the lazy implementation supports the function."""
+    lazy_function: Callable[..., Any] | None = None
+    """The function to call on lazy arrays, when it differs from `function`. A lazy array
+    has no array namespace."""
     jit: bool = True
     """Whether the function works on JAX arrays under `jax.jit`."""
     check_values: bool = True
@@ -190,27 +193,27 @@ _BINARY_FUNCTIONS: dict[str, tuple[str, bool]] = {
     "floor_divide": ("positive", True),
     "remainder": ("positive", True),
     "pow": ("positive", True),
-    "bitwise_and": ("integer", False),
-    "bitwise_or": ("integer", False),
-    "bitwise_xor": ("integer", False),
-    "bitwise_left_shift": ("shift", False),
-    "bitwise_right_shift": ("shift", False),
+    "bitwise_and": ("integer", True),
+    "bitwise_or": ("integer", True),
+    "bitwise_xor": ("integer", True),
+    "bitwise_left_shift": ("shift", True),
+    "bitwise_right_shift": ("shift", True),
     "less": ("positive", True),
     "less_equal": ("positive", True),
     "greater": ("positive", True),
     "greater_equal": ("positive", True),
     "equal": ("positive", True),
     "not_equal": ("positive", True),
-    "atan2": ("any", False),
-    "hypot": ("any", False),
-    "copysign": ("any", False),
-    "logaddexp": ("small", False),
-    "maximum": ("any", False),
-    "minimum": ("any", False),
+    "atan2": ("any", True),
+    "hypot": ("any", True),
+    "copysign": ("any", True),
+    "logaddexp": ("small", True),
+    "maximum": ("any", True),
+    "minimum": ("any", True),
     "nextafter": ("any", False),
-    "logical_and": ("bool", False),
-    "logical_or": ("bool", False),
-    "logical_xor": ("bool", False),
+    "logical_and": ("bool", True),
+    "logical_or": ("bool", True),
+    "logical_xor": ("bool", True),
 }
 
 
@@ -236,6 +239,7 @@ def _function_cases() -> list[Case]:
             arity=3,
             domains=("bool", "positive", "positive"),
             shapes=((4, 3), (4, 3), (4, 3)),
+            lazy=True,
         ),
         Case(
             name="clip",
@@ -244,6 +248,7 @@ def _function_cases() -> list[Case]:
             arity=3,
             domains=("any", "low", "high"),
             shapes=((4, 3), (4, 3), (4, 3)),
+            lazy=True,
         ),
         Case(
             name="map_elementwise",
@@ -308,6 +313,7 @@ def _reduction_cases() -> list[Case]:
                     shapes=((2, 3, 4),),
                     axes=(("a", "b", "c"),),
                     result_axes=kept,
+                    lazy=True,
                 )
             )
     return cases
@@ -341,6 +347,7 @@ def _position_and_cumulative_cases() -> list[Case]:
                     shapes=((2, 3, 4),),
                     axes=(("a", "b", "c"),),
                     result_axes=kept,
+                    lazy=True,
                 )
             )
     for name, reference, domain in (
@@ -362,6 +369,7 @@ def _position_and_cumulative_cases() -> list[Case]:
                     shapes=((2, 3, 4),),
                     axes=(("a", "b", "c"),),
                     result_axes=("a", "b", "c"),
+                    lazy=True,
                 )
             )
     return cases
@@ -620,33 +628,40 @@ def _accessor_cases() -> list[Case]:
         Case(
             name="astype",
             function=lambda a: pld.astype(a, a.array_namespace.float32),
+            lazy_function=lambda a: pld.astype(a, np.float32),
             reference=lambda x: x.astype(np.float32),
+            lazy=True,
         ),
         Case(
             name="zeros_like",
             function=pld.zeros_like,
             reference=np.zeros_like,
+            lazy=True,
         ),
         Case(
             name="ones_like",
             function=pld.ones_like,
             reference=np.ones_like,
+            lazy=True,
         ),
         Case(
             name="full_like",
             function=lambda a: pld.full_like(a, 2.5),
             reference=lambda x: np.full_like(x, 2.5),
+            lazy=True,
         ),
         Case(
             name="empty_like",
             function=pld.empty_like,
             reference=np.empty_like,
             check_values=False,
+            lazy=True,
         ),
         Case(
             name="to_device",
             function=lambda a: pld.to_device(a, a.device),
             reference=lambda x: x,
+            lazy=True,
         ),
         Case(
             name="T",
