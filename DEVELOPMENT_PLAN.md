@@ -57,6 +57,7 @@ request is the branch of the previous stage. A stage is complete when its tests 
 | 10    | `add-lazy-function-parity`         | `add-lazy-protocol-parity`         | [#11](https://github.com/nardi/polder/pull/11) | Complete |
 | 11    | `add-backend-matrix`               | `add-lazy-function-parity`         | [#12](https://github.com/nardi/polder/pull/12) | Complete |
 | 12    | `add-indexed-array`                | `add-backend-matrix`               | [#13](https://github.com/nardi/polder/pull/13) | Complete |
+| 13    | `add-deferred-array`               | `add-indexed-array`                | PR                                             | Complete |
 
 ### Stage 0
 
@@ -488,6 +489,53 @@ The implementation differs from the step list in the following ways.
 The guide `docs/guide/indexed-arrays.md` and the API page `docs/api/indexed.md` describe
 the type.
 
+### Stage 13
+
+`DeferredFrameLabeledArray` is in `polder.deferred`. The value arrays are the leaves of
+a graph. Each axis has a Narwhals LazyFrame with the label columns, an `__order` column
+and one position column for each gathered leaf axis. The nodes are `Gather`, `Constant`
+and `Apply`. `Apply` runs the eager operation on eager arrays with dummy label frames. A
+reduction moves the frame of the reduced axis to the closed frames. A join is a left
+join on the label columns, and the position columns of the right frame get new names
+when the two frames differ. The call of `compute` collects all frames and all checks
+together, evaluates the graph and stores an eager array. The full suite has 6659 passing
+tests and 280 skipped tests.
+
+The implementation differs from the step list in the following ways.
+
+1. The shared case table runs the deferred implementation with each frame backend and
+   with each value array type. `tests/deferred/test_array.py` counts the collects with a
+   patched `_collect`. A call of `values()` collects one time, and `labels()` does not
+   gather values. `shape()` collects the row counts only.
+2. The functions with a recorded rule are the elementwise functions, `where`, `clip`,
+   `astype`, the `*_like` functions, the reductions without `over`, `permute_dims`,
+   `moveaxis` and `matrix_transpose`. The indexing rules are an expression, a slice with
+   a positive step, and an array of positions. All other functions use the fallback of
+   evaluating the array, running the eager function and wrapping the result.
+3. The alignment errors appear when the array is computed, not when the operation is
+   called. The checks are the uniqueness of the labels, the row counts and the missing
+   matches.
+4. A deferred array is not a JAX pytree, and `jax.jit` does not accept it. The indexing
+   of `values` does not use the labels.
+5. The creation with `from_frame` raises `NotImplementedError`. The conversion from a
+   lazy array works.
+6. The test of the case table found an error in the eager implementation. An array of
+   positions with negative entries raised an `AssertionError`. The eager `__getitem__`
+   now checks the bounds and normalizes the negative positions. `test_indexing.py`
+   covers this for all three implementations.
+
+The benchmark `chain of filters` in `benchmarks/run.py` has four arrays with 1,000,000
+entries. The eager implementation takes 270 ms and the deferred implementation takes 340
+ms. Without the checks, the deferred implementation takes 53 ms. The expected gain of
+four to five times is therefore only present without the checks. The checks join the
+full frames to count rows and missing matches. The unique checks alone cost about 65 ms. A separate collect of each
+frame is slower than `collect_all`, so the shared plan parts do help.
+
+The option to skip the checks is not added, because the checks are the guarantee of the
+alignment. A later change can try to make the checks cheaper.
+
+The guide `docs/guide/deferred-arrays.md` and the API page `docs/api/deferred.md`
+describe the type.
 ## Goals from the README
 
 | Id  | Goal                                                                                                                                                           |
