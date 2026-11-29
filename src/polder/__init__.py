@@ -1,4 +1,5 @@
 from polder import config, exceptions
+from polder.deferred.array import DeferredFrameLabeledArray
 from polder.eager.array import EagerFrameLabeledArray
 from polder.lazy.array import LazyFrameLabeledArray
 from polder.operations.align import align
@@ -113,6 +114,7 @@ from polder.operations.unary import (
 from polder.operations.unary import round_ as round
 from polder.protocols.array import FrameLabeledArray
 from polder.protocols.implementations import (
+    DEFERRED,
     EAGER,
     LAZY,
     FrameLabeledArrayImplementation,
@@ -126,6 +128,7 @@ __all__ = [
     # Implementations
     "EagerFrameLabeledArray",
     "LazyFrameLabeledArray",
+    "DeferredFrameLabeledArray",
     # Creation operations
     "from_frame",
     "from_values_and_labels",
@@ -249,6 +252,7 @@ __all__ = [
     # Protocol-related objects
     "FrameLabeledArray",
     "EAGER",
+    "DEFERRED",
     "LAZY",
     "FrameLabeledArrayImplementation",
 ]

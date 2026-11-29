@@ -1,8 +1,10 @@
 """Detection of the implementation of an array."""
 
+from polder.deferred.array import DeferredFrameLabeledArray
 from polder.eager.array import EagerFrameLabeledArray
 from polder.lazy.array import LazyFrameLabeledArray
 from polder.protocols.implementations import (
+    DEFERRED,
     EAGER,
     LAZY,
     FrameLabeledArrayImplementation,
@@ -20,4 +22,6 @@ def implementation_of(array: object) -> FrameLabeledArrayImplementation | None:
         return EAGER
     if isinstance(array, LazyFrameLabeledArray):
         return LAZY
+    if isinstance(array, DeferredFrameLabeledArray):
+        return DEFERRED
     return None

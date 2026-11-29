@@ -7,11 +7,13 @@ import narwhals as nw
 if TYPE_CHECKING:
     import polars as pl
 
+from polder.deferred.array import DeferredFrameLabeledArray
 from polder.eager.array import AnyEagerFrameLabeledArray, EagerFrameLabeledArray
 from polder.lazy.array import LazyFrameLabeledArray
 from polder.operations.implementation import implementation_of
 from polder.protocols.array import AnyDataFrame, FrameLabeledArray
 from polder.protocols.implementations import (
+    DEFERRED,
     EAGER,
     LAZY,
     FrameLabeledArrayImplementation,
@@ -62,6 +64,15 @@ def convert[LabelFrameT: AnyDataFrame](
 
 
 @overload
+def convert(
+    array: FrameLabeledArray[Any, Any],
+    *,
+    implementation: Literal[FrameLabeledArrayImplementation.DEFERRED],
+    lazy_backend: Any = ...,
+) -> DeferredFrameLabeledArray: ...
+
+
+@overload
 def convert[LabelFrameT: AnyDataFrame, ValueArrayT: ValueArray](
     array: FrameLabeledArray[LabelFrameT, ValueArrayT],
     *,
@@ -83,7 +94,8 @@ def convert(
     Args:
         array: The array to convert.
         implementation: The target implementation. Defaults to EAGER.
-        lazy_backend: The backend of the lazy frames, when the target is LAZY, as for
+        lazy_backend: The backend of the lazy frames, when the target is LAZY or
+            DEFERRED, as for
             `from_values_and_labels`. An array that is already lazy is returned
             unchanged, also when its backend is another one.
 
@@ -94,6 +106,8 @@ def convert(
         case FrameLabeledArrayImplementation.EAGER:
             if implementation_of(array) == EAGER:
                 return array
+            if isinstance(array, DeferredFrameLabeledArray):
+                return array.compute()
             return EagerFrameLabeledArray.from_values_and_labels(
                 array.values(), array.labels()
             )
@@ -101,6 +115,12 @@ def convert(
             if implementation_of(array) == LAZY:
                 return array
             return LazyFrameLabeledArray.from_values_and_labels(
+                array.values(), array.labels(), lazy_backend=lazy_backend
+            )
+        case FrameLabeledArrayImplementation.DEFERRED:
+            if implementation_of(array) == DEFERRED:
+                return array
+            return DeferredFrameLabeledArray.from_values_and_labels(
                 array.values(), array.labels(), lazy_backend=lazy_backend
             )
     raise NotImplementedError()

@@ -11,6 +11,7 @@ from narwhals.typing import IntoDataFrame, IntoDataFrameT
 if TYPE_CHECKING:
     import polars as pl
 
+from polder.deferred.array import DeferredFrameLabeledArray
 from polder.eager.array import EagerFrameLabeledArray
 from polder.lazy.array import LazyFrameLabeledArray
 from polder.protocols.array import FrameLabeledArray
@@ -43,6 +44,16 @@ def from_values_and_labels(
 
 
 @overload
+def from_values_and_labels[NativeFrameT: IntoDataFrame](
+    values: ValueArray,
+    labels: Iterable[NativeFrameT | None],
+    *,
+    implementation: Literal[FrameLabeledArrayImplementation.DEFERRED],
+    lazy_backend: Any = ...,
+) -> DeferredFrameLabeledArray: ...
+
+
+@overload
 def from_values_and_labels[ValueArrayT: ValueArray, NativeFrameT: IntoDataFrame](
     values: ValueArrayT,
     labels: Iterable[NativeFrameT | None],
@@ -72,7 +83,7 @@ def from_values_and_labels(
         labels: One label frame (or None) per axis, in axis order. Each frame is anything
             Narwhals can wrap, such as a Polars DataFrame.
         implementation: The implementation to build. Defaults to EAGER.
-        lazy_backend: The backend of the lazy frames of a LAZY array, as the argument
+        lazy_backend: The backend of the lazy frames of a LAZY or DEFERRED array, as the argument
             `backend` of `lazy` in Narwhals accepts it, such as `"duckdb"`. The default
             is the lazy frame type of the backend of the label frames. The EAGER
             implementation ignores this argument.
@@ -95,6 +106,15 @@ def from_values_and_labels(
             return EagerFrameLabeledArray.from_values_and_labels(values, label_dfs)
         case FrameLabeledArrayImplementation.LAZY:
             return LazyFrameLabeledArray.from_values_and_labels(
+                values, label_dfs, lazy_backend=lazy_backend
+            )
+        case FrameLabeledArrayImplementation.DEFERRED:
+            if not is_array_api_obj(values):
+                raise TypeError(
+                    "The values must be an array that follows the array API, such as a "
+                    f"NumPy or JAX array, but they have the type {type(values).__name__}."
+                )
+            return DeferredFrameLabeledArray.from_values_and_labels(
                 values, label_dfs, lazy_backend=lazy_backend
             )
     raise NotImplementedError()
@@ -132,6 +152,17 @@ def from_frame(
 ) -> EagerFrameLabeledArray[nw.DataFrame[IntoDataFrameT], Any]: ...
 
 
+@overload
+def from_frame(
+    frame: nw.DataFrame[IntoDataFrameT],
+    *,
+    value_column: str = ...,
+    implementation: Literal[FrameLabeledArrayImplementation.DEFERRED],
+    lazy_backend: Any = ...,
+    array_namespace: Any = ...,
+) -> DeferredFrameLabeledArray: ...
+
+
 def from_frame(
     frame: nw.DataFrame[IntoDataFrameT],
     *,
@@ -151,10 +182,10 @@ def from_frame(
         value_column: The name of the column holding the values. Defaults to "value".
         implementation: The implementation to build. Defaults to LAZY, since keeping the
             data in its DataFrame backend is the typical reason to start from a frame.
-        array_namespace: The array API namespace of the values of an EAGER array. The
-            value column is converted to NumPy first and then with the function
-            `asarray` of this namespace. The default is NumPy. The LAZY implementation
-            ignores this argument.
+        array_namespace: The array API namespace of the values of an EAGER or DEFERRED
+            array. The value column is converted to NumPy first and then with the
+            function `asarray` of this namespace. The default is NumPy. The LAZY
+            implementation ignores this argument.
         lazy_backend: The backend of the lazy frames of a LAZY array, as for
             `from_values_and_labels`.
 
@@ -170,3 +201,10 @@ def from_frame(
             values = array_namespace.asarray(frame[value_column].to_numpy())
             labels = frame.drop(value_column)
             return EagerFrameLabeledArray.from_values_and_labels(values, [labels])
+        case FrameLabeledArrayImplementation.DEFERRED:
+            values = array_namespace.asarray(frame[value_column].to_numpy())
+            labels = frame.drop(value_column)
+            return DeferredFrameLabeledArray.from_values_and_labels(
+                values, [labels], lazy_backend=lazy_backend
+            )
+    raise NotImplementedError()
