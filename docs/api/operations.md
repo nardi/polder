@@ -204,6 +204,37 @@ both = pld.stack([first, first * 2.0], labels=pl.DataFrame({"kind": ["a", "b"]})
 assert both.shape() == (2, 2)
 ```
 
+## Differences
+
+`diff` returns the differences of neighboring entries along an axis. Each result entry
+combines two entries, so the labels of the two rows combine in the same way: every label
+column of the axis is differenced too. The columns must have an integer, floating point, date,
+datetime or duration type, and the difference of two dates is a duration. The function sorts
+the label rows by all their columns first, so the result does not depend on the stored order of
+the rows.
+
+```python
+import datetime as dt
+
+import numpy as np
+import polars as pl
+
+import polder as pld
+
+days = pl.DataFrame({"day": [dt.date(2024, 1, 3), dt.date(2024, 1, 1), dt.date(2024, 1, 2)]})
+array = pld.from_values_and_labels(np.array([30.0, 10.0, 25.0]), [days])
+
+change = pld.diff(array)
+assert change.values().tolist() == [15.0, 5.0]
+assert change.labels(0)["day"].to_list() == [dt.timedelta(days=1), dt.timedelta(days=1)]
+```
+
+To difference one label column only, use `pivot` to move the other columns to another axis
+first. The rows of the result labels can repeat, for example on a regular grid. Two results
+with equal label frames still combine, but a join of a repeated row raises
+`DuplicateLabelError`. The arguments `prepend` and `append` of the array API are not
+supported. Use `concat` before the call. The lazy implementation does not support `diff` yet.
+
 ## Reductions
 
 A reduction combines the entries along one or more axes. It removes the reduced axes and
