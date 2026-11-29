@@ -9,6 +9,7 @@ import numpy as np
 import polars as pl
 
 import polder as pld
+from polder.indexed import IndexedArray
 from polder.protocols.array import FrameLabeledArray
 
 
@@ -16,6 +17,7 @@ class ValueArrayType(Enum):
     NUMPY = np.ndarray
     JAX = jax.Array
     STRICT = type(array_api_strict.asarray(0))
+    INDEXED = IndexedArray
 
 
 @overload
@@ -36,6 +38,12 @@ def cast_value_array(
 ) -> Any: ...
 
 
+@overload
+def cast_value_array(
+    values, value_array_type: Literal[ValueArrayType.INDEXED]
+) -> IndexedArray: ...
+
+
 def cast_value_array(values, value_array_type: ValueArrayType):
     match value_array_type:
         case ValueArrayType.NUMPY:
@@ -44,6 +52,13 @@ def cast_value_array(values, value_array_type: ValueArrayType):
             return jnp.asarray(values)
         case ValueArrayType.STRICT:
             return array_api_strict.asarray(np.asarray(values))
+        case ValueArrayType.INDEXED:
+            array = np.asarray(values)
+            if array.ndim == 0 or array.shape[0] < 2:
+                return IndexedArray([array])
+            # Two chunks along the first axis exercise the rules for chunks.
+            middle = array.shape[0] // 2
+            return IndexedArray([array[:middle], array[middle:]])
 
 
 @overload
