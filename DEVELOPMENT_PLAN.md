@@ -42,10 +42,11 @@ Each stage has its own branch. The branches are stacked, so the base of each pul
 request is the branch of the previous stage. A stage is complete when its tests pass,
 `ty check --error-on-warning` reports no diagnostics and its pull request is open.
 
-| Stage | Branch                             | Base                        | Pull request                                 | Status   |
-| ----- | ---------------------------------- | --------------------------- | -------------------------------------------- | -------- |
-| 0     | `cleanup-python-312-typing`        | `add-development-plan`      | [#1](https://github.com/nardi/polder/pull/1) | Complete |
-| 1     | `fix-defects-backend-independence` | `cleanup-python-312-typing` | [#2](https://github.com/nardi/polder/pull/2) | Complete |
+| Stage | Branch                             | Base                               | Pull request                                 | Status   |
+| ----- | ---------------------------------- | ---------------------------------- | -------------------------------------------- | -------- |
+| 0     | `cleanup-python-312-typing`        | `add-development-plan`             | [#1](https://github.com/nardi/polder/pull/1) | Complete |
+| 1     | `fix-defects-backend-independence` | `cleanup-python-312-typing`        | [#2](https://github.com/nardi/polder/pull/2) | Complete |
+| 2     | `add-accessors-and-conversions`    | `fix-defects-backend-independence` | [#3](https://github.com/nardi/polder/pull/3) | Complete |
 
 ### Stage 0
 
@@ -117,6 +118,34 @@ For the next stage, `ValueNamespace` in `polder/protocols/value_array.py` must g
 namespace function that a new function calls. A new function also needs an entry in
 `CASES` in `tests/operations/cases.py`, or an entry in `EXCLUDED` with a reason. The
 test `test_all_public_functions_have_a_case` fails otherwise.
+
+### Stage 2
+
+The accessors, the transposes, the scalar conversions and the functions of the stage are
+in both array classes and in `polder.operations`. The suite has 1140 passing and 73
+skipped tests.
+
+The implementation differs from the text of
+[Stage 2](#stage-2-accessors-and-conversions) in four places.
+
+1. The lazy implementation has `ndim`, `device`, `size()`, `dtype()`, `T`, `mT` and the
+   scalar conversions. `astype`, `to_device` and the like functions have no lazy
+   implementation yet. They raise `NotImplementedError` with the name of the class, and
+   stage 10 adds them.
+2. The operations are typed stubs with the decorator `dispatched` from
+   `polder/operations/dispatch.py`. An implementation registers its function with
+   `register`. This is the pattern for each new operation, and
+   `polder/operations/data_types.py` and `polder/operations/like.py` are examples.
+3. `ValueNamespace` has `permute_dims`, `matrix_transpose`, `astype` and the like
+   functions. A later stage adds the functions that it calls.
+4. The lazy transposes use `swap_axes` in `polder/lazy/axes.py`. It renames the index
+   columns in three steps and changes the axis numbers in the shape frame, so its cost
+   does not depend on the number of entries.
+
+An array with dimensions now raises `TypeError` for `bool(array)`, and an array with
+zero dimensions converts to a Python scalar. A case in `tests/operations/cases.py` has
+the fields `check_values` and `jit`. `empty_like` has `check_values=False`, because its
+values are not defined.
 
 ## Goals from the README
 
