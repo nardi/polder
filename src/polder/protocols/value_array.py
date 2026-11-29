@@ -163,6 +163,111 @@ class ValueNamespace[ArrayT: ValueArray](Protocol):
         self, x: ArrayT, /, *, axis: int | tuple[int, ...] | None = None
     ) -> ArrayT: ...
 
+    # Reductions.
+    def sum(
+        self,
+        x: ArrayT,
+        /,
+        *,
+        axis: int | tuple[int, ...] | None = None,
+        dtype: Any = None,
+        keepdims: bool = False,
+    ) -> ArrayT: ...
+
+    def prod(
+        self,
+        x: ArrayT,
+        /,
+        *,
+        axis: int | tuple[int, ...] | None = None,
+        dtype: Any = None,
+        keepdims: bool = False,
+    ) -> ArrayT: ...
+
+    def mean(
+        self,
+        x: ArrayT,
+        /,
+        *,
+        axis: int | tuple[int, ...] | None = None,
+        keepdims: bool = False,
+    ) -> ArrayT: ...
+
+    def min(
+        self,
+        x: ArrayT,
+        /,
+        *,
+        axis: int | tuple[int, ...] | None = None,
+        keepdims: bool = False,
+    ) -> ArrayT: ...
+
+    def max(
+        self,
+        x: ArrayT,
+        /,
+        *,
+        axis: int | tuple[int, ...] | None = None,
+        keepdims: bool = False,
+    ) -> ArrayT: ...
+
+    def std(
+        self,
+        x: ArrayT,
+        /,
+        *,
+        axis: int | tuple[int, ...] | None = None,
+        correction: float = 0.0,
+        keepdims: bool = False,
+    ) -> ArrayT: ...
+
+    def var(
+        self,
+        x: ArrayT,
+        /,
+        *,
+        axis: int | tuple[int, ...] | None = None,
+        correction: float = 0.0,
+        keepdims: bool = False,
+    ) -> ArrayT: ...
+
+    def any(
+        self,
+        x: ArrayT,
+        /,
+        *,
+        axis: int | tuple[int, ...] | None = None,
+        keepdims: bool = False,
+    ) -> ArrayT: ...
+
+    def argmin(
+        self, x: ArrayT, /, *, axis: int | None = None, keepdims: bool = False
+    ) -> ArrayT: ...
+
+    def argmax(
+        self, x: ArrayT, /, *, axis: int | None = None, keepdims: bool = False
+    ) -> ArrayT: ...
+
+    def cumulative_sum(
+        self,
+        x: ArrayT,
+        /,
+        *,
+        axis: int | None = None,
+        dtype: Any = None,
+        include_initial: bool = False,
+    ) -> ArrayT: ...
+
+    def cumulative_prod(
+        self,
+        x: ArrayT,
+        /,
+        *,
+        axis: int | None = None,
+        dtype: Any = None,
+        include_initial: bool = False,
+    ) -> ArrayT: ...
+
     # Elementwise functions with one array argument and one array result.
     def acos(self, x: ArrayT, /) -> ArrayT: ...
     def acosh(self, x: ArrayT, /) -> ArrayT: ...

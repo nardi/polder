@@ -109,3 +109,14 @@ def test_elementwise_functions_keep_the_array_type():
     assert_type(pld.where(array > 1.0, array, 0.0), expected)
     assert_type(pld.clip(array, min=0.0), expected)
     assert_type(pld.map_elementwise(np.sin, array), expected)
+
+
+def test_reductions_keep_the_array_type():
+    array = pld.from_values_and_labels(NUMPY_VALUES, [LABELS])
+    expected = EagerFrameLabeledArray[PolarsLabels, NumpyArray]
+    assert_type(pld.sum(array), expected)
+    assert_type(pld.mean(array, axis=0, keepdims=True), expected)
+    assert_type(pld.max(array, over={0: ["i"]}), expected)
+    assert_type(pld.argmax(array), expected)
+    assert_type(pld.cumulative_sum(array, axis=0), expected)
+    assert_type(pld.std(array, correction=1.0), expected)

@@ -87,6 +87,28 @@ def pivot_cases(size: int) -> dict[str, Callable[[], object]]:
     }
 
 
+def reduction_cases(size: int) -> dict[str, Callable[[], object]]:
+    """A reduction over one axis, and a reduction over the label columns of an axis in
+    groups of 100 entries."""
+    rng = np.random.default_rng(0)
+    values = rng.random(size)
+    members = np.arange(size)
+    labels = pl.DataFrame({"group": members // 100, "member": members % 100})
+    array = pld.from_values_and_labels(values, [labels])
+    jax_array = pld.from_values_and_labels(jnp.asarray(values), [labels])
+
+    def jax_sum() -> object:
+        result = pld.sum(jax_array, over={0: ["member"]})
+        jax.block_until_ready(result.values())
+        return result
+
+    return {
+        "sum over the axis": lambda: pld.sum(array),
+        "sum over a label column": lambda: pld.sum(array, over={0: ["member"]}),
+        "sum over a label column, JAX": jax_sum,
+    }
+
+
 def jit_chain_case(size: int) -> dict[str, Callable[[], object]]:
     """A chain of calls of a jitted function, which measures the cost per call."""
     labels = make_labels(size, strings=True)
@@ -120,7 +142,12 @@ def fixed_cost_cases() -> dict[str, Callable[[], object]]:
 def run(sizes: list[int]) -> dict[str, dict[str, float]]:
     results: dict[str, dict[str, float]] = {}
     for size in sizes:
-        cases = {**alignment_cases(size), **pivot_cases(size), **jit_chain_case(size)}
+        cases = {
+            **alignment_cases(size),
+            **pivot_cases(size),
+            **reduction_cases(size),
+            **jit_chain_case(size),
+        }
         for name, function in cases.items():
             results.setdefault(name, {})[str(size)] = measure(function)
     results_fixed = {
