@@ -324,16 +324,22 @@ polder function raises `TypeError` with the alternative, as in the examples belo
 | ------------------------- | ------------------------------------------------------- |
 | `np.sort`                 | `sort_by_labels`, see [Sort functions](#sort-functions) |
 | `np.argsort`              | `np.argsort(array.values())`                            |
-| `np.diff`                 | `diff` with the `columns` argument                      |
-| `np.cumsum`               | `cumulative_sum` with the `order_by` argument           |
 | `np.nonzero`, `np.unique` | The same function on `array.values()`                   |
 | `np.reshape`              | `pivot` and `unpivot`                                   |
 
 The benefit is that NumPy code runs on a labeled array and that the wrong results end.
 The cost is one adapter for each function, in addition to the polder function. Both
 implementations get the protocols, because the handlers call the dispatching functions
-of `polder.operations`. The protocols are optional for the goals of the plan, so stage
-14 comes after the functions that it maps.
+of `polder.operations`. The protocols are not part of the goals, so stage 14 comes after
+the functions that it maps.
+
+The protocols are part of the package, in the subpackage `polder/numpy_protocol/`. The
+mixin class `NumpyProtocolMixin` defines the three methods, and both array classes
+inherit it. The other modules of the subpackage contain the handlers and the registry,
+so the array classes have no NumPy-specific code. A mixin with `__array_ufunc__ = None`
+and the raising `__array__` was tested with a frozen dataclass that is a JAX pytree.
+NumPy raised `TypeError` for `np.sin`, `np.asarray` and `np.ones(3)` times the instance,
+and `jax.jit` worked.
 
 ### Function location
 
@@ -379,12 +385,12 @@ implementation subpackages import `polder.operations`.
 
 ### Function names
 
-The existing unary functions use a trailing underscore for a name that is also a Python
-builtin, as in `abs_` and `round_`. The new functions `sum`, `min`, `max`, `all`, `any`
-and `pow` have the same conflict. The plan keeps the existing rule and exports `sum_`,
-`min_`, `max_`, `all_`, `any_` and `pow_`, so that one rule applies to the full
-namespace. This is [open question 1](#open-questions), because `pld.sum` is the name
-that a NumPy user expects.
+The functions have the names of the array API, without a trailing underscore. This
+includes `sum`, `min`, `max`, `all`, `any`, `pow`, `abs` and `round`, which are also
+Python builtins. A user who writes `from polder import *` shadows the builtins, so the
+documentation uses `import polder as pld` and `pld.sum`. The aliases `abs_` and `round_`
+stay for existing code. A module of the package that needs a builtin imports it from
+`builtins`.
 
 ### Axis arguments
 
@@ -401,24 +407,24 @@ selects all axes.
 Each function needs a rule for the labels of its result. The table gives the proposed
 rule per function category.
 
-| Category         | Functions                                                                        | Labels of the result                                                                                                                                                   |
-| ---------------- | -------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Elementwise      | Unary and binary functions, `clip`, `where`                                      | Unchanged after alignment                                                                                                                                              |
-| Reduction        | `sum`, `prod`, `mean`, `min`, `max`, `std`, `var`, `all`, `any`, `count_nonzero` | The reduced axis is removed. With `keepdims=True`, it becomes an unlabeled axis of size 1.                                                                             |
-| Index reduction  | `argmin`, `argmax`                                                               | As a reduction. The values are integer positions.                                                                                                                      |
-| Cumulative       | `cumulative_sum`, `cumulative_prod`                                              | Unchanged. A required `order_by` argument names the label columns that define the order. `include_initial=True` adds an entry without a label, so it is not supported. |
-| Axis order       | `permute_dims`, `moveaxis`, `matrix_transpose`, `T`                              | The label frames are permuted with the axes.                                                                                                                           |
-| Order in an axis | `flip`, `roll`, `take`                                                           | The label frame is reordered with the values. `take` needs a concrete index array.                                                                                     |
-| Order by labels  | `sort_by_labels`                                                                 | The positions come from the label columns. The label frame and the values are reordered with them.                                                                     |
-| Size-1 axes      | `expand_dims`, `squeeze`                                                         | An unlabeled axis is added or removed. `squeeze` of a labeled axis is an error.                                                                                        |
-| Combination      | `concat`                                                                         | The label frames of the axis are concatenated. All other axes are aligned.                                                                                             |
-| Combination      | `stack`                                                                          | A new axis is added. Its labels come from a new `labels` argument.                                                                                                     |
-| Contraction      | `matmul`, `tensordot`, `vecdot`                                                  | The contracted axes are aligned and removed. The other label frames are kept in order.                                                                                 |
-| Shape change     | `diff`                                                                           | See [Shape changes](#shape-changes).                                                                                                                                   |
-| Sort by values   | `sort`, `argsort`, `searchsorted`, `take_along_axis`                             | Not supported. See [Label actions](#label-actions).                                                                                                                    |
-| Value-dependent  | Boolean mask from values, `nonzero`, `unique_*`                                  | Not supported. See [Shapes that depend on values](#shapes-that-depend-on-values).                                                                                      |
-| Creation         | `zeros_like`, `ones_like`, `full_like`, `empty_like`                             | The labels of the input array                                                                                                                                          |
-| Conversion       | `astype`, `__bool__`, `__int__`, `__float__`, `__complex__`, `__index__`         | Unchanged. The scalar conversions need a zero-dimensional array.                                                                                                       |
+| Category         | Functions                                                                        | Labels of the result                                                                                                                                                                                      |
+| ---------------- | -------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Elementwise      | Unary and binary functions, `clip`, `where`                                      | Unchanged after alignment                                                                                                                                                                                 |
+| Reduction        | `sum`, `prod`, `mean`, `min`, `max`, `std`, `var`, `all`, `any`, `count_nonzero` | The reduced axis is removed. With `keepdims=True`, it becomes an unlabeled axis of size 1. With `over`, only the listed label columns are removed, see [Reductions over labels](#reductions-over-labels). |
+| Index reduction  | `argmin`, `argmax`                                                               | As a reduction. The values are integer positions.                                                                                                                                                         |
+| Cumulative       | `cumulative_sum`, `cumulative_prod`                                              | Unchanged. The accumulation follows the stored order. `include_initial=True` adds an entry without a label, so it is not supported.                                                                       |
+| Axis order       | `permute_dims`, `moveaxis`, `matrix_transpose`, `T`                              | The label frames are permuted with the axes.                                                                                                                                                              |
+| Order in an axis | `flip`, `roll`, `take`                                                           | The label frame is reordered with the values. `take` needs a concrete index array.                                                                                                                        |
+| Order by labels  | `sort_by_labels`                                                                 | The positions come from the label columns. The label frame and the values are reordered with them.                                                                                                        |
+| Size-1 axes      | `expand_dims`, `squeeze`                                                         | An unlabeled axis is added or removed. `squeeze` of a labeled axis is an error.                                                                                                                           |
+| Combination      | `concat`                                                                         | The label frames of the axis are concatenated. All other axes are aligned.                                                                                                                                |
+| Combination      | `stack`                                                                          | A new axis is added. Its labels come from a new `labels` argument.                                                                                                                                        |
+| Contraction      | `matmul`, `tensordot`, `vecdot`                                                  | The contracted axes are aligned and removed. The other label frames are kept in order.                                                                                                                    |
+| Shape change     | `diff`                                                                           | See [Shape changes](#shape-changes).                                                                                                                                                                      |
+| Sort by values   | `sort`, `argsort`, `searchsorted`, `take_along_axis`                             | Not supported. See [Label actions](#label-actions).                                                                                                                                                       |
+| Value-dependent  | Boolean mask from values, `nonzero`, `unique_*`                                  | Not supported. See [Shapes that depend on values](#shapes-that-depend-on-values).                                                                                                                         |
+| Creation         | `zeros_like`, `ones_like`, `full_like`, `empty_like`                             | The labels of the input array                                                                                                                                                                             |
+| Conversion       | `astype`, `__bool__`, `__int__`, `__float__`, `__complex__`, `__index__`         | Unchanged. The scalar conversions need a zero-dimensional array.                                                                                                                                          |
 
 The general principle is that a label row stays with its entries. When the entries of an
 axis are combined into one entry, the label has no meaning and the axis becomes
@@ -431,6 +437,45 @@ stored order of the label rows of the input array, so it is only valid for that 
 Equal extreme values give the first position in this order. A function cannot return the
 label row of the extreme entry as a label frame, because the frame would depend on the
 values. The user reads the row with `array.labels()` outside of `jax.jit`.
+
+### Reductions over labels
+
+A reduction accepts the argument `over` as an alternative to `axis`. It is a mapping
+from an axis to a list of label columns of that axis. `sum(array, over={0: ["year"]})`
+sums the entries that have equal values in the other label columns of axis 0, and it
+removes the column `year`. The result has one row for each unique combination of the
+remaining columns, in the order of first appearance in the stored order. When the list
+contains all columns of the axis, the result is equal to a reduction with `axis=0`. The
+arguments `over` and `axis` exclude each other, and the function raises `ValueError` for
+both.
+
+The result is equal to a `pivot` of the listed columns and a reduction along the new
+axis. This holds when the `pivot` has no missing entry. The labels of the result follow
+from the labels of the input, so the shape is static under `jax.jit`. The label rows of
+the result are unique by construction. `argmin` and `argmax` do not accept `over`,
+because a position in a group has no meaning for the label rows of the result.
+
+The eager implementation builds a matrix of positions from the label frame, with one row
+for each group and one column for each member. It gathers the values with `take`, and it
+replaces the missing members of a short group with the identity value of the reduction.
+It then reduces along the member axis. A prototype returned the same values as the
+Polars `group_by` for `sum`, `prod`, `min`, `max` and `mean`. It used NumPy values, JAX
+values and `jax.jit`. For 1 000 000 entries in 1 000 groups of equal size, the reduction
+took 9.7 ms and the Polars `group_by` took 14.1 ms. The computation of the positions
+with `np.argsort` took 145 ms, so the positions must come from the DataFrame backend.
+`all`, `any`, `count_nonzero`, `std` and `var` use the same form with another identity
+value or with the mean first.
+
+The matrix has one cell for each member and group, padded to the largest group. For
+groups of equal size, this is the number of entries. For one group of 1 000 000 entries
+and 999 groups of one entry, it is about 999 000 000 cells. The function raises
+`ValueError` when the matrix exceeds a factor times the number of entries, see
+[open question 2](#open-questions). The lazy implementation has no such limit, because
+it uses `group_by`.
+
+A scatter add with `xpx.at(...).add` was rejected. For the codes `[0, 1, 0, 2, 1]` and
+the values `[1, 2, 3, 4, 5]`, NumPy returned `[3, 5, 4]` where the sums are `[4, 7, 4]`.
+JAX returned the correct sums. A repeated index is the normal case for a group.
 
 ### Label actions
 
@@ -445,37 +490,40 @@ Two rules apply to each function that moves, combines or removes entries along a
    to the order of the label rows.
 
 A labeled array has no fixed stored order, because an alignment can reorder its rows. A
-function whose values depend on the stored order then gives different results for two
-arrays that are equal after alignment. The functions `diff`, `cumulative_sum` and
-`cumulative_prod` have this property. Each one therefore takes label columns that define
-the order. These columns must be unique across the axis. Otherwise the order of rows
-with equal values is not defined, and the function raises `DuplicateLabelError`.
+function whose values depend on the stored order gives different results for two arrays
+that are equal after alignment. `diff` sorts by the label columns, so its result does
+not depend on the stored order. `cumulative_sum`, `cumulative_prod`, `argmin`, `argmax`
+and an index with positions use the stored order, and the documentation of each one
+states this. The user calls `sort_by_labels` first when the order must follow the
+labels.
 
 The table shows the result of the two rules for each function.
 
-| Functions                                                                   | Action on the labels                                                   | Result                                                         |
-| --------------------------------------------------------------------------- | ---------------------------------------------------------------------- | -------------------------------------------------------------- |
-| Elementwise functions, `where`, `clip`, `astype`                            | None, because each entry stays at its label                            | Supported                                                      |
-| Reductions, `argmin`, `argmax`, `matmul`, `tensordot`, `vecdot`             | The entries of the axis combine into one entry, so the axis is removed | Supported. `argmin` and `argmax` return positions.             |
-| `permute_dims`, `moveaxis`, `flip`, `roll`, `take`, an index with positions | The same permutation or the same positions apply to the label frame    | Supported. An index array must be concrete.                    |
-| `concat`, `stack`, `unstack`, `expand_dims`, `squeeze`, `broadcast_arrays`  | The label frames combine in the same way                               | Supported                                                      |
-| `cumulative_sum`, `cumulative_prod`                                         | None, but the values depend on the order of the entries                | Supported with `order_by`                                      |
-| `diff`                                                                      | The two rows of each pair combine                                      | Supported with `columns`. See [Shape changes](#shape-changes). |
-| `sort`, `argsort`                                                           | The permutation depends on the values                                  | Not supported                                                  |
-| `searchsorted`, `take_along_axis`                                           | No action on the label frame matches                                   | Not supported                                                  |
-| Boolean mask from values, `nonzero`, `unique_*`                             | The shape depends on the values                                        | Not supported                                                  |
-| A Python function applied to the values                                     | polder cannot check the action                                         | Not supported                                                  |
+| Functions                                                                   | Action on the labels                                                     | Result                                                |
+| --------------------------------------------------------------------------- | ------------------------------------------------------------------------ | ----------------------------------------------------- |
+| Elementwise functions, `where`, `clip`, `astype`                            | None, because each entry stays at its label                              | Supported                                             |
+| Reductions, `argmin`, `argmax`, `matmul`, `tensordot`, `vecdot`             | The entries of the axis combine into one entry, so the axis is removed   | Supported. `argmin` and `argmax` return positions.    |
+| `permute_dims`, `moveaxis`, `flip`, `roll`, `take`, an index with positions | The same permutation or the same positions apply to the label frame      | Supported. An index array must be concrete.           |
+| `concat`, `stack`, `unstack`, `expand_dims`, `squeeze`, `broadcast_arrays`  | The label frames combine in the same way                                 | Supported                                             |
+| `cumulative_sum`, `cumulative_prod`                                         | None, because each entry stays at its label                              | Supported. The accumulation follows the stored order. |
+| `diff`                                                                      | The two rows of each pair combine, so each label column is diffed        | Supported. See [Shape changes](#shape-changes).       |
+| `sort`, `argsort`                                                           | The permutation depends on the values                                    | Not supported                                         |
+| `searchsorted`, `take_along_axis`                                           | No action on the label frame matches                                     | Not supported                                         |
+| Boolean mask from values, `nonzero`, `unique_*`                             | The shape depends on the values                                          | Not supported                                         |
+| `map_elementwise`                                                           | None, and polder cannot check that the function acts on each entry alone | Supported. The name states the contract.              |
 
 Because each label row moves with its entry, `flip` and `roll` only change the stored
 order. A difference such as `array - roll(array, 1)` is zero after alignment, which was
 tested with a reorder that moves the labels together with the values. The function that
 relates an entry to its neighbor is `diff`.
 
-A Python function on the values, such as `jnp.sort`, can keep the shape and move the
-entries. A check of the shape does not find this error, so polder has no function that
-applies a user function to the values. The user writes
-`from_values_and_labels(function(array.values()), array.labels())`, and the labels are
-then stated in the code of the user.
+`map_elementwise` is the one function whose action on the entries polder cannot check. A
+function such as `jnp.sort` keeps the shape and moves the entries, so a check of the
+shape does not find the error. The name states that the function must act on each entry
+alone. The explicit form
+`from_values_and_labels(function(array.values()), array.labels())` is for a function
+that is not elementwise, and the user then states the labels in the code. It was tested
+with NumPy values, with JAX values and under `jax.jit`.
 
 The rules apply to the functions of polder. They do not stop the user from an explicit
 index. The expression `array[np.argsort(array.values())]` returns the entries in the
@@ -485,37 +533,33 @@ correction of D18.
 
 ### Shape changes
 
-`diff` along an axis of size `n` returns `n - 1` entries. Each result entry combines two
-entries, so the labels of the two rows must combine in the same way. The function
-therefore has a required argument `columns`, which lists at least one label column of
-the axis. It raises `ValueError` for an empty list and `UnlabeledAxisError` for an
-unlabeled axis.
+`diff` along an axis with `k` entries returns `k - 1` entries. Each result entry
+combines two entries, so the labels of the two rows must combine in the same way. The
+function therefore applies the difference to all label columns of the axis. Each label
+column must have an integer, floating point, date, datetime or duration type. A string
+or boolean column raises `TypeError` before the computation, because Polars raised an
+error for the difference of these types. An unlabeled axis raises `UnlabeledAxisError`.
 
-The function has four steps.
+The function has three steps.
 
-1. It sorts the label frame by `columns`, and each row is paired with the previous row
-   in this order. The result does not depend on the stored order, so shuffled labels
+1. It sorts the label frame by all its columns, in the order of the columns, and it
+   reorders the values in the same way. The rows of a label frame are unique, so the
+   order is defined. The result does not depend on the stored order, so shuffled labels
    give the same labeled array.
-2. It computes the difference of each marked column for each pair. The column must have
-   an integer, floating point, date, datetime or duration type. With Polars, the
-   difference of two dates or datetimes is a duration, and a string or boolean column
-   raises an error. The function raises `TypeError` for these types before the
-   computation.
-3. It checks that the marked columns are unique across the axis.
-4. It returns the label rows of one row of each pair, with one extra column
-   `<name><suffix>` for each marked column. The argument `label_side` selects the row.
-   The default `"upper"` is the later row and `"lower"` is the earlier row. The default
-   `suffix` is `"_diff"`.
+2. It computes the difference of the values with `xp.diff` and the difference of each
+   label column. With Polars, the difference of two dates or datetimes is a duration.
+3. With the argument `n`, it applies the differences `n` times to the sorted values and
+   label columns, without a new sort.
 
-The default keeps the labels of the later row, because the difference at time `t` is the
-change since the previous time. A DataFrame `diff` fills the same row. The marked
-columns are not replaced by their differences. On a regular grid, the differences
-repeat, so the label rows of the result would not be unique and an alignment would fail.
-See [open question 2](#open-questions).
+A user who needs the difference of one column only reshapes the array first. `pivot`
+moves the other label columns to another axis, so that the diff axis has only the column
+to difference. The `prepend` and `append` arguments of the array API are left out, and a
+`prepend` is a `concat` before the call.
 
-The arguments `n`, `prepend` and `append` of the array API are left out. A difference of
-second order is a second call with another `suffix`, and a `prepend` is a `concat`
-before the call.
+The difference of a regular grid repeats, so the label rows of the result can repeat.
+The uniqueness state of the result is then unknown, and a join raises
+`DuplicateLabelError`. Arrays with equal label frames combine without a join, see
+[Label identity](#label-identity).
 
 ### Sort functions
 
@@ -619,11 +663,34 @@ each `from_native` call, so the cache has few hits.
 
 ### Unique labels
 
-Alignment and `pivot` assume that the rows of a label frame are unique, but no code
-checks this. `concat` and an integer array index with a repeated position can create a
-repeated row. The proposal is a check in the join path of `align` and in `pivot` that
-raises an error for a repeated row. There is no check at creation, so that creation has
-no extra cost, and levels 1 and 2 of the alignment also have no check.
+Alignment and `pivot` assume that the rows of a label frame are unique. `concat`, `diff`
+and an integer array index with a repeated position can create a repeated row. The check
+`is_duplicated().any()` took 29 ms for 1 000 000 rows with one integer column, and 42 ms
+with an integer and a string column. A left join of the same frames took 44 ms and 108
+ms. A creation takes 1.6 µs, so a check at creation would make it cost as much as a
+join.
+
+The proposal is a check when a join or `pivot` needs it. Each `Labels` object stores the
+state of each frame, which is "unique" or "unknown". A check that passes sets the state
+to "unique", so it runs one time for each frame. A check that fails raises
+`DuplicateLabelError`. A frame is immutable, so the state cannot become stale. The state
+is not part of the equality or the hash of `Labels`, so it does not change the cache of
+`jax.jit`.
+
+An operation passes the state "unique" on in two cases. The result rows are a subset or
+a permutation of the input rows, or they are unique by construction.
+
+1. The elementwise functions and `where` return the input frame objects.
+2. `flip`, `roll`, `sort_by_labels`, `permute_dims`, slices, filters and mappings keep a
+   subset of the rows. An integer array index passes the state on when its positions
+   have no repeat, which costs one sort of the positions.
+3. Reductions return no frame for the removed axis. A reduction with `over` returns
+   unique rows by construction.
+4. `pivot` and `unpivot` return unique rows by construction.
+
+An operation that can create a repeated row sets the state "unknown". These are
+`concat`, `stack` with its `labels` argument, `diff`, `from_values_and_labels` and
+`from_frame`. Levels 1 and 2 of the alignment need no check, because they do not join.
 
 ### Scalar operands
 
@@ -841,8 +908,8 @@ shape. The tests check six properties.
 3. `concat` followed by slices at the input sizes returns the input arrays.
 4. `permute_dims` followed by the inverse permutation returns the input array.
 5. A reduction with `keepdims=True` broadcasts in a binary operation with its input.
-6. `diff`, `cumulative_sum` and `cumulative_prod` return the same labeled array when the
-   stored order of the input is shuffled.
+6. `diff` returns the same labeled array when the stored order of the input is shuffled.
+   `cumulative_sum` and `cumulative_prod` do the same after `sort_by_labels`.
 
 A Hypothesis profile for CI limits the number of examples per test.
 
@@ -865,6 +932,8 @@ join of the frame type, and counts its calls. Examples:
 4. A deferred chain collects one time for each call of `values()`.
 5. Under `jax.jit`, a chain of index operations on an `IndexedArray` gives one gather
    per leaf in the jaxpr.
+6. A chain of operations that keep the labels unique runs the uniqueness check at most
+   one time. The case table states the expected state for each function.
 
 ### Backend matrix
 
@@ -964,10 +1033,11 @@ column sets are equal.
 returns `NotImplemented` for an unknown operand type. A NumPy scalar of each type is a
 scalar operand. This corrects D1, D4 and D20.
 
-**NumPy protocols.** Both implementations get `__array_ufunc__ = None` and an
-`__array__` method that raises `TypeError` with the message to use `values()`. NumPy
-then raises an error and does not return an object array. This corrects D21. Stage 14
-replaces `__array_ufunc__ = None`.
+**NumPy protocols.** A mixin class `NumpyProtocolMixin` in
+`polder/numpy_protocol/mixin.py` defines `__array_ufunc__ = None` and an `__array__`
+method that raises `TypeError` with the message to use `values()`. Both array classes
+inherit it. NumPy then raises an error and does not return an object array. This
+corrects D21. Stage 14 replaces `__array_ufunc__ = None`.
 
 **Matrix product.** `matmul` follows the array API rules for the shapes. The last axis
 of the left operand is aligned with the second to last axis of the right operand, or
@@ -1043,16 +1113,32 @@ with more than zero dimensions. The lazy accessors get a structural test that `n
    function that selects the operation from the array namespace.
 3. Add `clip` and `where`. A new helper `align_operands(*operands)` aligns up to three
    arrays and passes scalars through, and `_perform_binop` uses it as well.
+4. Add `map_elementwise(function, *arrays, check=False)`. It aligns the arrays as a
+   binary operation does, and it calls `function` one time with the aligned value
+   arrays. The function does not run for each entry. It must return an array of the same
+   shape. Each entry of the result must depend only on the entries of the inputs at the
+   same position. The result has the labels of the aligned arrays. With `check=True`,
+   the eager implementation outside of `jax.jit` also calls `function` on the values in
+   reverse order along each axis. It raises `ValueError` when the result is not the
+   reversed result of the first call.
 
-A function that applies a Python function to the values is not planned, see
-[Label actions](#label-actions). The user applies a function from `jax.scipy.special` to
-`array.values()` and adds the labels again. This keeps the number of wrapped functions
-limited to the array API, which is the scope that the README states.
+polder cannot check that a function is elementwise, see [Label actions](#label-actions).
+The probe of `check=True` was tested on a one-dimensional array. It passed `np.sin` and
+`np.negative`, and it found `np.sort` and `np.cumsum`. It does not find a function that
+is symmetric under the reversal, such as `v + v.sum()`. The name and the documentation
+state the contract for all other cases.
+
+`map_elementwise` has no lazy implementation, see
+[Missing expressions](#missing-expressions). The function is the way to apply a function
+that polder does not wrap, such as one from `jax.scipy.special`. This keeps the number
+of wrapped functions limited to the array API, which is the scope that the README
+states.
 
 **Tests.** Case table entries for each function. The data type of each binary function
 with a Python scalar is compared with NumPy for each integer and floating point type,
 which is the test for D1. `where` gets a test with three operands that each have another
-label order.
+label order. `map_elementwise` gets a test with a function that changes the shape, which
+must raise an error. A test with `check=True` for `np.sort` must raise `ValueError`.
 
 ### Stage 4: reductions
 
@@ -1078,18 +1164,24 @@ def _generate_reduction(op_generator):
    `count_nonzero`. The extra arguments of the array API, `dtype` and `correction`, are
    passed to the backend function.
 2. Add `argmin` and `argmax`, which accept one axis.
-3. Add `cumulative_sum` and `cumulative_prod` with a required `order_by` argument. It
-   names the label columns that define the order of the accumulation. The function sorts
-   the entries by these columns, accumulates, and keeps the labels. The result has the
-   sorted order.
+3. Add `cumulative_sum` and `cumulative_prod`, which keep the labels and accumulate in
+   the stored order. The user calls `sort_by_labels` first when the order must follow
+   the labels.
 4. `axis=None` returns a zero-dimensional array with an empty label tuple.
    `EagerFrameLabeledArray` already accepts this shape.
+5. Add the argument `over` to all reductions except `argmin` and `argmax`, see
+   [Reductions over labels](#reductions-over-labels). The positions come from the
+   DataFrame backend, and stage 4 measures them against the computation with NumPy.
 
 **Tests.** Case table entries for each reduction with an integer axis, a negative axis,
 a tuple of axes, `axis=None` and `keepdims=True`. Reductions over an axis of size 0 and
 over values with NaN are compared with NumPy. The property test for `keepdims` from
-[Property tests](#property-tests) starts in this stage. `cumulative_sum` gets a test
-with shuffled labels, which must give the same labeled array.
+[Property tests](#property-tests) starts in this stage. `cumulative_sum` after
+`sort_by_labels` gets a test with shuffled labels, which must give the same labeled
+array. A reduction with `over` is compared with the `pivot` of the columns followed by
+the reduction. The test uses groups of equal size, groups of other sizes and `jax.jit`.
+`argmin` with `over` and an input with both `axis` and `over` raise `ValueError`. A
+skewed group raises `ValueError` above the limit.
 
 ### Stage 5: axis manipulation
 
@@ -1111,7 +1203,8 @@ with shuffled labels, which must give the same labeled array.
    and `unstack`, which returns a tuple of arrays without that axis.
 7. Add `broadcast_arrays`, which is `align` followed by a broadcast of the unlabeled
    axes. A broadcast axis gets the label frame of the array that has labels on it.
-8. Add the check for unique labels to the join path of `align` and to `pivot`.
+8. Add the check for unique labels, with the stored state from
+   [Unique labels](#unique-labels), to the join path of `align` and to `pivot`.
 9. Change `pivot` and `unpivot` to the methods from
    [P2](#p2-pivot-with-codes-and-a-scatter) and [P3](#p3-unpivot-with-repeat-and-tile).
 
@@ -1123,15 +1216,15 @@ keeps the stored order.
 
 ### Stage 6: shape changes
 
-1. Add `diff` with the arguments `columns`, `label_side` and `suffix`. The positions
-   come from the sort of the label frame by `columns`. The values come from `xp.diff` on
-   the sorted values. The labels follow [Shape changes](#shape-changes).
+1. Add `diff(array, /, *, axis=-1, n=1)`. The positions come from the sort of the label
+   frame by all its columns. The values come from `xp.diff` on the sorted values, and
+   each label column is diffed in the same way. See [Shape changes](#shape-changes).
 
-**Tests.** Case table entries for `diff`. Further tests check each `label_side`, a date
-column and an integer column as marked column, and the errors. `TypeError` is for a
-string column, `DuplicateLabelError` for marked values that repeat, and `ValueError` for
-an empty `columns`. The shuffle test and the property test for stored order apply to
-`diff`.
+**Tests.** Case table entries for `diff`. A date column, an integer column and a frame
+with two columns give the expected labels and values. `n=2` gets a test against the
+NumPy second difference of the sorted values. A string column raises `TypeError`, and an
+unlabeled axis raises `UnlabeledAxisError`. The shuffle test and the property test for
+the stored order apply to `diff`.
 
 ### Stage 7: linear algebra
 
@@ -1139,10 +1232,9 @@ an empty `columns`. The shuffle test and the property test for stored order appl
    accepts these pairs in its `axes` argument. The result has the remaining label frames
    of the left operand, followed by the remaining label frames of the right operand.
 2. Add `vecdot`, which contracts one axis after a full alignment.
-3. Leave the `linalg` and `fft` extensions of the array API out. The user applies a
-   function that keeps the shape to `array.values()` and adds the labels again. A
-   function such as `linalg.inv` has a clear label rule, so it can be added later on
-   request.
+3. Leave the `linalg` and `fft` extensions of the array API out. `map_elementwise`
+   applies a function that keeps the shape to the values. A function such as
+   `linalg.inv` has a clear label rule, so it can be added later on request.
 
 **Tests.** Case table entries for `matmul`, `tensordot` and `vecdot`, with stacked
 operands and with shuffled labels on the contracted axes.
@@ -1261,12 +1353,12 @@ that it collects one time.
 The stages 3 to 7 are repeated for the lazy implementation, in the same order. Most
 functions follow one of four patterns, and each pattern gets one generator function.
 
-| Pattern                 | Functions                                                            | Lazy plan                                                                                                                        |
-| ----------------------- | -------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| Expression on `value`   | Elementwise functions, `astype`, `clip`, `where`                     | `with_columns` on the value frame, after a join for more than one array                                                          |
-| Change of index columns | `permute_dims`, `moveaxis`, `expand_dims`, `squeeze`, `flip`, `roll` | `rename` or an expression on the `__index` columns and the shape frame                                                           |
-| Aggregation             | Reductions, `matmul`, `tensordot`, `vecdot`                          | `group_by` on the index columns that stay, then an aggregation                                                                   |
-| Window                  | `cumulative_sum`, `cumulative_prod`, `diff`                          | An expression with `over` on the other index columns and `order_by` on the rank of the rows in the label columns of the argument |
+| Pattern                 | Functions                                                            | Lazy plan                                                                                                                                                                                    |
+| ----------------------- | -------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Expression on `value`   | Elementwise functions, `astype`, `clip`, `where`                     | `with_columns` on the value frame, after a join for more than one array                                                                                                                      |
+| Change of index columns | `permute_dims`, `moveaxis`, `expand_dims`, `squeeze`, `flip`, `roll` | `rename` or an expression on the `__index` columns and the shape frame                                                                                                                       |
+| Aggregation             | Reductions, `matmul`, `tensordot`, `vecdot`                          | `group_by` on the index columns that stay, then an aggregation                                                                                                                               |
+| Window                  | `cumulative_sum`, `cumulative_prod`, `diff`                          | An expression with `over` on the other index columns and `order_by` on the index column of the axis. For `diff`, the index column is the rank of the rows in the order of the label columns. |
 
 The second pattern has no cost that depends on the number of entries. `permute_dims` is
 one `rename` on the value frame, a permutation of the label tuple, and a new `axis`
@@ -1277,7 +1369,7 @@ the sum of the sizes of the earlier arrays, which comes from their shape frames 
 cross join. The label frames get the same offset, and all frames are combined with
 `nw.concat`.
 
-`sort_by_labels`, `diff`, `cumulative_sum` and `cumulative_prod` use the rank from
+`sort_by_labels` and `diff` use the rank from
 [Order in a lazy frame](#order-in-a-lazy-frame). The rank of `sort_by_labels` replaces
 the old index in the value frame and in the label frame.
 
@@ -1371,14 +1463,13 @@ operation.
 
 ### Operations that change the shape
 
-`diff` along axis `k` needs the rank of each label row in the order of the `columns`
-argument. `with_row_index("rank", order_by=columns)` on the label frame gives it, and a
-join on the old index moves it to the value frame. The expression
+`diff` along axis `k` needs the rank of each label row in the order of all its label
+columns. `with_row_index("rank", order_by=label_columns)` on the label frame gives it,
+and a join on the old index moves it to the value frame. The expression
 `nw.col("value").diff().over(other_index_columns, order_by="rank")` was tested, and the
-same form gives the difference of a label column. The plan then removes the rows where
-the rank is 0 and subtracts 1 from the rank in the value frame and the label frame. It
-subtracts 1 from the size in the shape frame. With `label_side="lower"`, the label frame
-keeps the row with the lower rank of each pair.
+same form gives the difference of each label column. The plan then removes the rows
+where the rank is 0 and subtracts 1 from the rank in the value frame and the label
+frame. It subtracts 1 from the size in the shape frame.
 
 The new shape follows from the old shape with a fixed rule, so no data is needed. The
 same holds for `concat`, `stack`, `expand_dims` and `squeeze`. A shape that depends on
@@ -1399,9 +1490,10 @@ has no `maintain_order` argument, and an order-dependent expression such as
 with DuckDB.
 
 `with_row_index("rank", order_by=columns)` on a label frame gives the position of each
-row in the order of the label columns. The functions that depend on an order use this
-rank. The rank has no ties when the columns are unique across the axis, which these
-functions check, see [Label actions](#label-actions).
+row in the order of the label columns. `diff` and `sort_by_labels` use this rank. The
+rank has no ties, because the rows of a label frame are unique. `cumulative_sum` and
+`cumulative_prod` use the index column of the axis as `order_by`, which is the stored
+order.
 
 ### Missing expressions
 
@@ -1416,28 +1508,35 @@ preference.
    Examples are `tan` as `sin / cos`, `sign` and `trunc` with `nw.when`, `isinf` as not
    finite and not NaN, and `hypot` as `sqrt(x**2 + y**2)` with a scale factor against
    overflow.
-2. Add a table of native expressions per backend in `polder/lazy/native.py`. The key is
-   the function name and the value of `frame.implementation`. The operation converts the
-   frame with `to_native`, applies the native expression to the `value` column, and
-   wraps the result with `from_native`. This was tested for `arctan` with Polars and for
-   `atan` with DuckDB. A backend without an entry raises `NotImplementedError` with the
-   name of the backend.
+2. Add native expressions per backend in a package `polder/lazy/native/`. The package
+   has one module per backend, such as `polars.py` and `duckdb.py`. A module defines one
+   function for each missing expression, with the name of the expression method that
+   Narwhals would have. The function takes a native expression and returns a native
+   expression. It does not refer to polder types, so it can move into the Narwhals
+   module of the backend. The operation converts the frame with `to_native`, applies the
+   function to the `value` column, and wraps the result with `from_native`. A lookup in
+   the table of `frame.implementation` imports the module of the backend with
+   `importlib` on the first use. The import of polder therefore loads no backend. This
+   was tested for `arctan` with Polars and for `atan` with DuckDB. A backend without an
+   entry raises `NotImplementedError` with the name of the backend. A function that is
+   very inefficient or hard to write in a backend stays unsupported there, and the
+   documentation lists the unsupported functions per backend.
 3. Propose the missing expressions to Narwhals, and remove the table entries when a
    release contains them.
 
-The table from solution 2 is necessary for the inverse trigonometric functions, `atan2`,
-`log1p`, `expm1` and `prod`. `log1p` and `expm1` have derived forms, `log(1 + x)` and
-`exp(x) - 1`, but these lose accuracy for small values. The existing lazy `expm1`
-therefore does not have the accuracy of the eager `expm1`. `nextafter` stays
-unsupported.
+The functions from solution 2 are necessary for the inverse trigonometric functions,
+`atan2`, `log1p`, `expm1` and `prod`. `log1p` and `expm1` have derived forms,
+`log(1 + x)` and `exp(x) - 1`, but these lose accuracy for small values. The existing
+lazy `expm1` therefore does not have the accuracy of the eager `expm1`. `nextafter`
+stays unsupported.
 
 Solution 2 adds backend code to a package that otherwise only uses Narwhals. The
 alternative is a function that is missing for all backends, which conflicts with G3. The
-table limits the backend code to one module, and each entry is one expression.
+package limits the backend code to one place, and each entry is one expression.
 
 A call to a Python function on the values inside the plan is not possible, as
-`map_batches` is not allowed on a lazy frame. The user converts the array with `convert`
-and applies the function to the values.
+`map_batches` is not allowed on a lazy frame. `map_elementwise` therefore has no lazy
+implementation, and the user converts the array with `convert`.
 
 ### Data types
 
@@ -1490,6 +1589,10 @@ the value 0. Three cases need extra work.
    `exp(sum(log(x)))` loses accuracy and does not handle zero or negative values.
 
 A reduction with `axis=None` is a `select` with the aggregation, without `group_by`.
+
+A reduction with `over` joins the value frame with the label frame of the axis. It
+groups by the index columns that stay and by the remaining label columns. The grouped
+label rows get a new row index, as in the lazy `pivot`.
 
 ### Plan size
 
@@ -2109,9 +2212,8 @@ Dask builds a task graph and runs it on `compute`. An addition of two arrays wit
 000 entries in 4 chunks took 7.8 ms with `compute`, against 1.2 ms in NumPy. A chain of
 8 additions took 14.1 ms against 8.1 ms.
 
-Dask support is part of G2, so Dask arrays are added to the eager tests in stage 12.
-Whether Dask support is sufficient without `IndexedArray` is
-[open question 8](#open-questions).
+Dask arrays are added to the eager tests in stage 12. `IndexedArray` is necessary,
+because no function of polder may depend on Dask or on another specific array backend.
 
 ### Stage 12: indexed arrays
 
@@ -2314,39 +2416,12 @@ comparison in stage 1, P2 and P3 in stage 5, and P4 and P5 in stage 8.
 
 ## Open questions
 
-01. Should the functions with the name of a Python builtin get a trailing underscore, as
-    `abs_` and `round_` have? The alternative is `pld.sum` and `pld.abs` without an
-    underscore, with the old names as aliases.
+1. Should integer overflow in the lazy implementation stay a documented difference
+   between backends?
 
-02. Should `diff` replace each marked column with its difference, instead of keeping the
-    column and adding `<name>_diff`? The replacement follows the rule in
-    [Label actions](#label-actions) literally. The differences repeat on a regular grid,
-    so the label rows of the result are then not unique.
+2. Which factor limits the matrix of a reduction with `over` in the eager
+   implementation? A small factor protects the memory, and a large factor accepts more
+   skewed groups. Stage 4 measures a default.
 
-03. Should the reductions accept label columns in addition to an axis number, such as
-    `sum(array, over={0: ["year"]})`? This is equal to a `pivot` followed by a
-    reduction, and it avoids the dense intermediate array.
-
-04. Should the check for unique labels run at creation, with a configuration setting to
-    disable it, instead of in `align` and `pivot`?
-
-05. Should `cumulative_sum` and `cumulative_prod` use the stored order when `order_by`
-    is absent? The required argument makes the result independent of the stored order,
-    but the array API has no such argument.
-
-06. Is a table of native expressions per backend acceptable in the lazy implementation?
-    Without it, about 12 functions stay unsupported until Narwhals adds the expressions.
-
-07. Should integer overflow in the lazy implementation stay a documented difference
-    between backends?
-
-08. Are chunks in `IndexedArray` necessary, or is Dask support in the eager
-    implementation sufficient for chunked values?
-
-09. Should the NumPy protocols be part of the package, or an optional module? The
-    protocols add one adapter for each function, and they are not part of the goals.
-
-10. Should the package have an unchecked function that applies a Python function to the
-    values? The explicit form
-    `from_values_and_labels(function(array.values()), array.labels())` has the same
-    effect, and the user states the labels in the code.
+3. Should the aliases `abs_` and `round_` raise a deprecation warning, or stay without a
+   warning?
