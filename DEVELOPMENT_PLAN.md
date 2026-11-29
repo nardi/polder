@@ -54,7 +54,7 @@ request is the branch of the previous stage. A stage is complete when its tests 
 | 7     | `add-linear-algebra`               | `add-diff-function`                | [#8](https://github.com/nardi/polder/pull/8)   | Complete |
 | 8     | `fix-lazy-internal-structure`      | `add-linear-algebra`               | [#9](https://github.com/nardi/polder/pull/9)   | Complete |
 | 9     | `add-lazy-protocol-parity`         | `fix-lazy-internal-structure`      | [#10](https://github.com/nardi/polder/pull/10) | Complete |
-| 10    | `add-lazy-function-parity`         | `add-lazy-protocol-parity`         | PR_PLACEHOLDER                                 | Complete |
+| 10    | `add-lazy-function-parity`         | `add-lazy-protocol-parity`         | [#11](https://github.com/nardi/polder/pull/11) | Complete |
 
 ### Stage 0
 
