@@ -32,6 +32,7 @@ nav = [
     { "Indexing" = "guide/indexing.md" },
     { "Alignment" = "guide/alignment.md" },
     { "Pivoting" = "guide/pivoting.md" },
+    { "Indexed arrays" = "guide/indexed-arrays.md" },
     { "Mathematical operations" = "guide/math-operations.md" },
   ] },
   { "API reference" = [
@@ -42,6 +43,7 @@ nav = [
     { "Eager implementation" = "api/eager.md" },
     { "Lazy implementation" = "api/lazy.md" },
     { "Operations" = "api/operations.md" },
+    { "Indexed arrays" = "api/indexed.md" },
     { "Configuration" = "api/config.md" },
     { "Errors" = "api/errors.md" },
   ] },

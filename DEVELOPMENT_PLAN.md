@@ -56,6 +56,7 @@ request is the branch of the previous stage. A stage is complete when its tests 
 | 9     | `add-lazy-protocol-parity`         | `fix-lazy-internal-structure`      | [#10](https://github.com/nardi/polder/pull/10) | Complete |
 | 10    | `add-lazy-function-parity`         | `add-lazy-protocol-parity`         | [#11](https://github.com/nardi/polder/pull/11) | Complete |
 | 11    | `add-backend-matrix`               | `add-lazy-function-parity`         | [#12](https://github.com/nardi/polder/pull/12) | Complete |
+| 12    | `add-indexed-array`                | `add-backend-matrix`               | PR                                             | Complete |
 
 ### Stage 0
 
@@ -446,6 +447,46 @@ follows.
 The two plans that raised a `BinderException` on DuckDB in the stage 8 measurements do
 not occur in the case table any more. The cross join of the outer product and the cross
 joins of the reductions pass.
+
+### Stage 12
+
+`IndexedArray` is in `polder.indexed`, and the subpackage does not import other modules
+of polder. The class holds a tuple of chunks, the chunk axis and one optional map for
+each axis. A map is a NumPy array of positions. The namespace is `IndexedNamespace`, and
+`namespace_for` creates one for each buffer library, so `xp.float32` and `xp.asarray`
+refer to the buffer library. `tests/utils.py` has `ValueArrayType.INDEXED`, which splits
+the values into two chunks along the first axis, and `tests/conftest.py` sets
+`min_chunk_length` to 0 for all tests. The suite has 5087 passing tests and 276 skipped
+tests.
+
+The implementation differs from the step list in the following ways.
+
+1. `array-api-tests` is not run. The repository is outside of the scope of the GitHub
+   access of the sessions. `tests/indexed/test_array.py` compares each rule with NumPy
+   instead, and it covers indexing, operators, reductions, `take`, the axis functions
+   and `concat`.
+2. Dask is not in the fixture, because it is not a dependency of the project.
+3. `from_polars` and the creation from a PyArrow chunked array are not added. The
+   creation is `IndexedArray(buffers)` with arrays of a buffer library.
+4. The rules per function cover the elementwise functions, `sum`, `prod`, `min`, `max`,
+   `all`, `any`, `mean`, `take`, `concat`, `permute_dims`, `matrix_transpose`,
+   `moveaxis`, `expand_dims`, `squeeze` and `flip`. All other functions use the fallback
+   rule. `matmul`, `tensordot`, `vecdot`, `var`, `std`, `argmax`, `sort` and the
+   cumulative functions copy the values.
+5. The defaults of `min_chunk_length` are the values of the measurements in
+   [Measurements](#measurements). They are not measured again with the class.
+6. A binary operation keeps the maps when both arrays have equal maps and chunks with
+   equal shapes. Otherwise it applies the maps and splits the arrays into the layout
+   with the fewest chunks. A broadcast other than an array with zero dimensions computes
+   the operands.
+7. `IndexedArray` is a JAX pytree. The maps are static data, so `jax.jit` compiles again
+   for other positions. A test counts one `gather` in the jaxpr of a chain of two index
+   operations.
+8. `__setitem__` computes the maps first, so the array has one chunk afterward. The
+   attribute `at` returns a copy with `array_api_extra.at`.
+
+The guide `docs/guide/indexed-arrays.md` and the API page `docs/api/indexed.md` describe
+the type.
 
 ## Goals from the README
 
