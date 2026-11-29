@@ -77,3 +77,50 @@ def test_a_reduction_does_not_depend_on_the_label_order(array, data):
     np.testing.assert_allclose(
         aligned_result.values(), aligned_expected.values(), rtol=1e-9, atol=1e-9
     )
+
+
+@given(array=labeled_arrays(min_dims=2), data=st.data())
+@settings(max_examples=40, deadline=None)
+def test_permute_dims_followed_by_the_inverse_permutation_is_the_identity(array, data):
+    axes = tuple(data.draw(st.permutations(range(array.ndim))))
+    inverse = tuple(int(i) for i in np.argsort(axes))
+    result = pld.permute_dims(pld.permute_dims(array, axes), inverse)
+    assert result.equals(array)
+
+
+@given(array=labeled_arrays(), data=st.data())
+@settings(max_examples=40, deadline=None)
+def test_concat_followed_by_slices_at_the_input_sizes_returns_the_inputs(array, data):
+    axis = data.draw(st.integers(0, array.ndim - 1))
+    size = array.shape()[axis]
+    cut = data.draw(st.integers(1, size)) if size > 1 else 1
+    if size < 2:
+        return
+    prefix = (slice(None),) * axis
+    first, second = (
+        array[prefix + (slice(0, cut),)],
+        array[prefix + (slice(cut, None),)],
+    )
+    joined = pld.concat([first, second], axis=axis)
+    assert joined.equals(array)
+    assert array[prefix + (slice(0, cut),)].equals(first)
+
+
+@given(
+    n_x=st.integers(1, 4),
+    n_t=st.integers(1, 4),
+    values=st.data(),
+)
+@settings(max_examples=30, deadline=None)
+def test_unpivot_after_pivot_returns_the_input(n_x, n_t, values):
+    x, t = np.meshgrid(np.arange(n_x), np.arange(n_t), indexing="ij")
+    order = values.draw(st.permutations(range(n_x * n_t)))
+    labels = pl.DataFrame({"x": x.reshape(-1)[order], "t": t.reshape(-1)[order]})
+    data = np.arange(n_x * n_t, dtype=float)[order]
+    array = pld.from_values_and_labels(data, [labels])
+    result = array.pivot(axis_labels_to_pivot={0: ["t"]}).unpivot(
+        axes_to_merge=[(0, 1)]
+    )
+    # The pivot keeps the order of the first appearance, so the round trip can reorder rows.
+    aligned_result, aligned_array = pld.align(result, array)
+    assert aligned_result.equals(aligned_array)

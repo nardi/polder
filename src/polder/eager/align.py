@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 import numpy as np
 
 from polder.config import auto_align
-from polder.eager.labels import Labels, labels_are_equal
+from polder.eager.labels import Labels, ensure_unique, labels_are_equal
 from polder.eager.value_array import index_axis
 from polder.exceptions import DuplicateLabelError, LabelAlignmentError
 from polder.protocols.array import AnyDataFrame
@@ -23,6 +23,8 @@ class AlignmentResults(NamedTuple):
     value_indices: tuple[slice | np.ndarray, ...]
     """The index along the axis for the values of each array. A full slice means that the
     values keep their order."""
+    unique: bool = False
+    """Whether the rows of the label frame are known to be unique."""
 
 
 def _shared_columns(label_frames: Sequence[AnyDataFrame]) -> list[str]:
@@ -67,10 +69,22 @@ def _join_positions(
     return positions
 
 
-def _align_labels(label_frames: Sequence[AnyDataFrame]) -> AlignmentResults:
+def _align_labels(
+    label_frames: Sequence[AnyDataFrame], holders: Sequence[tuple[Labels[Any], int]]
+) -> AlignmentResults:
+    """Align the label frames of one axis.
+
+    Each frame has a holder, which is the labels that contain it and the position of its
+    axis. A frame that needs a join must have unique rows, and the holder stores the result
+    of this check."""
+    reference_holder = holders[0]
     # If there is only one frame, nothing to do.
     if len(label_frames) == 1:
-        return AlignmentResults(label_frames[0], (slice(None),))
+        return AlignmentResults(
+            label_frames[0],
+            (slice(None),),
+            reference_holder[0].known_unique(reference_holder[1]),
+        )
 
     columns = _shared_columns(label_frames)
     reference = label_frames[0]
@@ -82,13 +96,20 @@ def _align_labels(label_frames: Sequence[AnyDataFrame]) -> AlignmentResults:
     # A frame that is the same object or has the same rows needs no join and no
     # reordering of the values. Only the other frames are joined onto the first one.
     value_indices: list[slice | np.ndarray] = [slice(None)]
-    for frame in label_frames[1:]:
+    for frame, holder in zip(label_frames[1:], holders[1:], strict=True):
         if labels_are_equal(reference, frame, ignore_column_order=True):
             value_indices.append(slice(None))
         else:
+            # The join needs unique rows in both frames.
+            ensure_unique(*reference_holder)
+            ensure_unique(*holder)
             value_indices.append(_join_positions(reference, frame, columns))
 
-    return AlignmentResults(reference, tuple(value_indices))
+    return AlignmentResults(
+        reference,
+        tuple(value_indices),
+        reference_holder[0].known_unique(reference_holder[1]),
+    )
 
 
 def _check_label_alignment(label_frames: Sequence[AnyDataFrame]) -> None:
@@ -137,6 +158,10 @@ def align[ArrayT: AnyEagerFrameLabeledArray](
     all_labels: list[list[AnyDataFrame | None]] = [list(arr._labels) for arr in arrays]
     all_values: list[Any] = [arr._values for arr in arrays]
     changed = [False] * len(arrays)
+    # Whether the frame of each axis of each array is known to have unique rows.
+    all_unique = [
+        [arr._labels.known_unique(i) for i in range(arr.ndim)] for arr in arrays
+    ]
 
     # If no axes are provided, align on all axes.
     if axes is None:
@@ -178,6 +203,7 @@ def align[ArrayT: AnyEagerFrameLabeledArray](
         alignable_label_frames: list[AnyDataFrame] = []
         # Contains (array_idx, axis_idx) for each multi-row label frame.
         alignable_label_frame_positions: list[tuple[int, int]] = []
+        holders: list[tuple[Labels[Any], int]] = []
 
         for array_idx, (axis_idx, arr_labels) in enumerate(
             zip(axis, all_labels, strict=True)
@@ -188,6 +214,7 @@ def align[ArrayT: AnyEagerFrameLabeledArray](
 
             alignable_label_frames.append(label_frame)
             alignable_label_frame_positions.append((array_idx, axis_idx))
+            holders.append((arrays[array_idx]._labels, axis_idx))
 
         if not alignable_label_frames:
             continue
@@ -198,8 +225,8 @@ def align[ArrayT: AnyEagerFrameLabeledArray](
             continue
 
         # Align the label frames and get reindexing information.
-        aligned_labels_for_axis, value_indices = _align_labels(
-            tuple(alignable_label_frames)
+        aligned_labels_for_axis, value_indices, unique = _align_labels(
+            tuple(alignable_label_frames), holders
         )
 
         # Replace the original labels with the aligned ones and reindex the arrays.
@@ -208,6 +235,7 @@ def align[ArrayT: AnyEagerFrameLabeledArray](
         ):
             if all_labels[array_idx][axis_idx] is not aligned_labels_for_axis:
                 all_labels[array_idx][axis_idx] = aligned_labels_for_axis
+                all_unique[array_idx][axis_idx] = unique
                 changed[array_idx] = True
 
             if isinstance(value_idx, np.ndarray):
@@ -222,11 +250,17 @@ def align[ArrayT: AnyEagerFrameLabeledArray](
     # An array that was not changed is returned as it is, so that its label frames and
     # the container of its label frames stay the same objects.
     return tuple(
-        original_array.from_values_and_labels(array_values, array_labels)
+        type(original_array)(
+            Labels(
+                array_labels,
+                unique_axes=[axis for axis, is_unique in enumerate(flags) if is_unique],
+            ),
+            array_values,
+        )
         if was_changed
         else original_array
-        for original_array, array_labels, array_values, was_changed in zip(
-            arrays, all_labels, all_values, changed, strict=True
+        for original_array, array_labels, array_values, flags, was_changed in zip(
+            arrays, all_labels, all_values, all_unique, changed, strict=True
         )
     )
 
@@ -255,7 +289,7 @@ def combined_labels(*arrays: AnyEagerFrameLabeledArray) -> Labels[Any]:
     for array in arrays:
         if all(a is b for a, b in zip(frames, array._labels, strict=True)):
             return array._labels
-    return Labels(frames)
+    return Labels.derive(frames, *(array._labels for array in arrays))
 
 
 def align_operands[ArrayT: AnyEagerFrameLabeledArray](

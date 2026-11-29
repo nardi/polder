@@ -148,6 +148,62 @@ with `from_values_and_labels`. The code then states the labels.
 
 ::: polder.operations.binary.clip
 
+## Axes
+
+These functions change the order, the number or the selection of the axes of an array. Each
+one applies the same action to the labels as to the values, so a label row stays with its
+entry.
+
+| Function | Meaning |
+| --- | --- |
+| `permute_dims(x, axes)`, `moveaxis(x, source, destination)`, `matrix_transpose(x)` | Change the order of the axes. The label frames move with their axes. |
+| `expand_dims(x, axis=0)` | Add an unlabeled axis of size 1. It is the same as an index with `None`. |
+| `squeeze(x, axis)` | Remove unlabeled axes of size 1. A labeled axis raises `ValueError`, also when its size is 1. Remove it with an integer index. |
+| `flip(x, axis=None)`, `roll(x, shift, axis=None)` | Reverse or shift the entries. The labels move with the entries, so only the stored order changes. |
+| `take(x, indices, axis=None)` | Select entries by their positions. The indices must be concrete. |
+| `sort_by_labels(x, axis, by, descending=False)` | Sort the entries of an axis by label columns. Equal rows keep their stored order. |
+| `broadcast_arrays(*arrays)` | Align arrays and broadcast their unlabeled axes. The broadcast axis gets the labels of the array that has them. |
+
+There is no function that sorts by the values of the array, because the order of the labels
+would then depend on the values, and no function could work under `jax.jit` with it.
+`sort_by_labels` sorts by label columns instead. To sort by values outside of `jax.jit`, index
+with the positions: `array[np.argsort(array.values())]`.
+
+```python
+import numpy as np
+import polars as pl
+
+import polder as pld
+
+array = pld.from_values_and_labels(
+    np.array([3.0, 1.0, 2.0]), [pl.DataFrame({"id": [2, 0, 1]})]
+)
+
+by_label = pld.sort_by_labels(array, 0, "id")
+assert by_label.values().tolist() == [1.0, 2.0, 3.0]
+assert by_label.labels(0)["id"].to_list() == [0, 1, 2]
+```
+
+## Joining and splitting
+
+`concat` joins arrays along an existing axis. The label frames of that axis are concatenated,
+so they must have the same columns, and all other axes are aligned. `stack` joins arrays
+along a new axis. It has a required `labels` argument with one row for each array. `unstack`
+splits an array along an axis. Neither function checks the rows of the joined labels for
+repeats. A check that needs unique rows, such as an alignment that joins the frames, runs
+when it is needed and stores its result.
+
+```{.python continuation}
+first = pld.from_values_and_labels(np.array([1.0, 2.0]), [pl.DataFrame({"id": [0, 1]})])
+second = pld.from_values_and_labels(np.array([3.0]), [pl.DataFrame({"id": [2]})])
+
+joined = pld.concat([first, second])
+assert joined.values().tolist() == [1.0, 2.0, 3.0]
+
+both = pld.stack([first, first * 2.0], labels=pl.DataFrame({"kind": ["a", "b"]}))
+assert both.shape() == (2, 2)
+```
+
 ## Reductions
 
 A reduction combines the entries along one or more axes. It removes the reduced axes and

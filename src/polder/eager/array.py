@@ -11,7 +11,9 @@ import array_api_compat
 import numpy as np
 from narwhals import Expr
 
+import polder.eager.axes as axes
 import polder.eager.binary as binary
+import polder.eager.combine as combine
 import polder.eager.data_types as data_types
 import polder.eager.like as like
 import polder.eager.map as map_module
@@ -19,6 +21,7 @@ import polder.eager.reductions as reductions
 import polder.eager.unary as unary
 import polder.operations.align as operation_align
 from polder.eager.align import align
+from polder.eager.indexing import concrete_positions, contiguous_slice
 from polder.eager.labels import Labels
 from polder.eager.pivot import pivot, unpivot
 from polder.eager.value_array import index_axis, namespace_of
@@ -32,52 +35,6 @@ from polder.protocols.array import (
 )
 from polder.protocols.value_array import Scalar, ValueArray, ValueNamespace
 from polder.utils.indexer import indexermethod
-
-
-def _concrete_positions(index: Any) -> np.ndarray:
-    """Convert an index array to a NumPy array of integer positions.
-
-    The labels of the result depend on the positions, so the index must have concrete
-    values. A boolean array selects the positions of its `True` entries. The labels of a
-    traced array are not known during tracing, so such an index raises an error."""
-    try:
-        array = np.asarray(index)
-    except TypeError as error:
-        raise TypeError(
-            "An index array must have concrete values, because the labels of the "
-            "result depend on it. An array that is traced by `jax.jit` is not "
-            "concrete."
-        ) from error
-    if array.ndim != 1:
-        raise IndexError(
-            "An index array must have one dimension, but it has "
-            f"{array.ndim} dimensions."
-        )
-    if array.dtype == np.bool_:
-        return np.flatnonzero(array)
-    if not np.issubdtype(array.dtype, np.integer):
-        raise TypeError(
-            f"An index array must have integers or booleans, not {array.dtype}."
-        )
-    return array
-
-
-def _contiguous_slice(positions: np.ndarray, *, increasing: bool) -> slice | None:
-    """Return the slice that selects the same entries as `positions`, or `None` when no
-    such slice exists.
-
-    A slice of a NumPy array is a view and does not copy the values. The positions of a
-    filter increase, so one comparison of the first and the last position is enough for
-    them. Other positions need a check of each step."""
-    count = len(positions)
-    if count == 0:
-        return slice(0, 0)
-    first, last = int(positions[0]), int(positions[-1])
-    if last - first + 1 != count:
-        return None
-    if not increasing and not np.all(np.diff(positions) == 1):
-        return None
-    return slice(first, last + 1)
 
 
 def _expand_ellipsis(indices: tuple[Any, ...], n_axes: int) -> tuple[Any, ...]:
@@ -208,7 +165,8 @@ class EagerFrameLabeledArray[LabelFrameT: AnyDataFrame, ValueArrayT: ValueArray]
             )
         *stack, second_last, last = self._labels
         values = self.array_namespace.matrix_transpose(self._values)
-        return type(self)(Labels((*stack, last, second_last)), values)
+        labels = Labels.derive((*stack, last, second_last), self._labels)
+        return type(self)(labels, values)
 
     def _scalar(self, name: str) -> Any:
         """Return the values of an array with zero dimensions, for a conversion to a
@@ -247,6 +205,9 @@ class EagerFrameLabeledArray[LabelFrameT: AnyDataFrame, ValueArrayT: ValueArray]
 
         labels = list(self._labels)
         values = self._values
+        # Whether the rows of the frame of each axis are known to be unique. A selection
+        # of rows of unique rows is unique too.
+        unique = [self._labels.known_unique(axis) for axis in range(len(labels))]
 
         # Index each axis one-by-one.
         n_removed_axes = 0
@@ -259,6 +220,7 @@ class EagerFrameLabeledArray[LabelFrameT: AnyDataFrame, ValueArrayT: ValueArray]
             # If the index is None, we want to add an unlabeled axis.
             if idx is None:
                 labels.insert(j, None)
+                unique.insert(j, False)
                 value_idx = None
 
             # If we are indexing with a mapping, filter the axis labels and
@@ -279,13 +241,14 @@ class EagerFrameLabeledArray[LabelFrameT: AnyDataFrame, ValueArrayT: ValueArray]
                 if unfiltered_columns:
                     labels[j] = filtered_axis_labels.select(unfiltered_columns)
                     positions = filtered_axis_labels["__value_index"].to_numpy()
-                    value_idx = _contiguous_slice(positions, increasing=True)
+                    value_idx = contiguous_slice(positions, increasing=True)
                     if value_idx is None:
                         value_idx = positions
                 else:
                     # If there are no unfiltered columns left, remove the axis
                     # entirely.
                     labels.pop(j)
+                    unique.pop(j)
                     n_removed_axes += 1
                     value_idx = filtered_axis_labels["__value_index"].item()
 
@@ -302,7 +265,7 @@ class EagerFrameLabeledArray[LabelFrameT: AnyDataFrame, ValueArrayT: ValueArray]
                 ).filter(idx)
                 labels[j] = filtered_axis_labels.select(axis_labels.columns)
                 positions = filtered_axis_labels["__value_index"].to_numpy()
-                value_idx = _contiguous_slice(positions, increasing=True)
+                value_idx = contiguous_slice(positions, increasing=True)
                 if value_idx is None:
                     value_idx = positions
 
@@ -311,6 +274,7 @@ class EagerFrameLabeledArray[LabelFrameT: AnyDataFrame, ValueArrayT: ValueArray]
             # labels as well.
             elif isinstance(idx, (int, np.integer)):
                 labels.pop(j)
+                unique.pop(j)
                 n_removed_axes += 1
                 value_idx = int(idx)
 
@@ -334,16 +298,26 @@ class EagerFrameLabeledArray[LabelFrameT: AnyDataFrame, ValueArrayT: ValueArray]
                 else:
                     # An array of positions, or a mask. The labels of the result depend
                     # on the positions, so they must be concrete.
-                    positions = _concrete_positions(idx)
+                    positions = concrete_positions(idx)
                     labels[j] = axis_labels[positions, :]
-                    value_idx = _contiguous_slice(positions, increasing=False)
+                    # A repeated position creates a repeated row.
+                    unique[j] = unique[j] and len(np.unique(positions)) == len(
+                        positions
+                    )
+                    value_idx = contiguous_slice(positions, increasing=False)
                     if value_idx is None:
                         value_idx = positions
 
             if not (isinstance(value_idx, slice) and value_idx == slice(None)):
                 values = index_axis(xp, values, j, value_idx)
 
-        return self.from_values_and_labels(values, labels)
+        # The frames that this operation did not change keep their state through `derive`.
+        new_labels = Labels.derive(
+            labels,
+            self._labels,
+            unique_axes=[axis for axis, is_unique in enumerate(unique) if is_unique],
+        )
+        return type(self)(new_labels, values)
 
     def equals(self, other: Self, /) -> bool:
         return binary.equals(self, other)
@@ -488,4 +462,6 @@ like.register_operations(EagerFrameLabeledArray)
 binary.register_operations(EagerFrameLabeledArray)
 map_module.register_operations(EagerFrameLabeledArray)
 reductions.register_operations(EagerFrameLabeledArray)
+axes.register_operations(EagerFrameLabeledArray)
+combine.register_operations(EagerFrameLabeledArray)
 operation_align.register(EagerFrameLabeledArray, align)

@@ -2,6 +2,18 @@ from polder import config, exceptions
 from polder.eager.array import EagerFrameLabeledArray
 from polder.lazy.array import LazyFrameLabeledArray
 from polder.operations.align import align
+from polder.operations.axes import (
+    broadcast_arrays,
+    expand_dims,
+    flip,
+    matrix_transpose,
+    moveaxis,
+    permute_dims,
+    roll,
+    sort_by_labels,
+    squeeze,
+    take,
+)
 from polder.operations.binary import (
     add,
     atan2,
@@ -35,6 +47,7 @@ from polder.operations.binary import (
     where,
 )
 from polder.operations.binary import pow_ as pow
+from polder.operations.combine import concat, stack, unstack
 from polder.operations.conversion import convert
 from polder.operations.creation import from_frame, from_values_and_labels
 from polder.operations.data_types import astype, to_device
@@ -157,6 +170,20 @@ __all__ = [
     "where",
     "map_elementwise",
     "pow",
+    # Axes and combining
+    "permute_dims",
+    "moveaxis",
+    "matrix_transpose",
+    "expand_dims",
+    "squeeze",
+    "flip",
+    "roll",
+    "take",
+    "sort_by_labels",
+    "broadcast_arrays",
+    "concat",
+    "stack",
+    "unstack",
     # Reductions
     "prod",
     "mean",

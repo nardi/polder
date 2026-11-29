@@ -120,3 +120,20 @@ def test_reductions_keep_the_array_type():
     assert_type(pld.argmax(array), expected)
     assert_type(pld.cumulative_sum(array, axis=0), expected)
     assert_type(pld.std(array, correction=1.0), expected)
+
+
+def test_axis_and_combining_functions():
+    matrix_values: np.ndarray = np.zeros((2, 2))
+    array = pld.from_values_and_labels(matrix_values, [LABELS, LABELS])
+    expected = EagerFrameLabeledArray[PolarsLabels, NumpyArray]
+    assert_type(pld.permute_dims(array, (1, 0)), expected)
+    assert_type(pld.moveaxis(array, 0, 1), expected)
+    assert_type(pld.expand_dims(array, axis=0), expected)
+    assert_type(pld.flip(array), expected)
+    assert_type(pld.roll(array, 1, axis=0), expected)
+    assert_type(pld.take(array, np.array([0]), axis=0), expected)
+    assert_type(pld.sort_by_labels(array, 0, "i"), expected)
+    assert_type(pld.concat([array, array]), expected)
+    assert_type(pld.stack([array, array], labels=LABELS), expected)
+    assert_type(pld.unstack(array), tuple[expected, ...])
+    assert_type(pld.broadcast_arrays(array, array), tuple[expected, ...])

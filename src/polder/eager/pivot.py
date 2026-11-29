@@ -8,6 +8,8 @@ from typing import TYPE_CHECKING, Any, cast
 import narwhals as nw
 import numpy as np
 
+from polder.eager.labels import Labels
+from polder.exceptions import DuplicateLabelError
 from polder.protocols.array import (
     AnyDataFrame,
     AxesSlice,
@@ -61,15 +63,27 @@ def pivot[ArrayT: AnyEagerFrameLabeledArray](
     labels = arr.labels()
     xp = arr.array_namespace
 
+    unique_frames: list[Any] = []
+
     # Pivot each axis one at a time, processing in descending order so earlier pivots do not affect
     # axis indices of later pivots.
     for axis in sorted(axis_labels_to_pivot.keys(), reverse=True):
         pivot_spec = axis_labels_to_pivot[axis]
         values, labels = _pivot_single_axis(
-            xp, values, labels, axis, pivot_spec, fill_value
+            xp, values, labels, axis, pivot_spec, fill_value, unique_frames
         )
 
-    return arr.from_values_and_labels(values, labels)
+    new_labels = Labels.derive(labels, arr._labels)
+    new_labels = Labels.derive(
+        new_labels,
+        new_labels,
+        unique_axes=[
+            axis
+            for axis, frame in enumerate(new_labels)
+            if any(frame is unique for unique in unique_frames)
+        ],
+    )
+    return type(arr)(new_labels, values)
 
 
 def _pivot_single_axis[ValueArrayT: ValueArray](
@@ -79,6 +93,7 @@ def _pivot_single_axis[ValueArrayT: ValueArray](
     axis: int,
     pivot_spec: AxisLabelsToPivot,
     fill_value: Any,
+    unique_frames: list[Any],
 ) -> tuple[ValueArrayT, AxisFrames]:
     """Pivot a single axis, potentially creating one or more new axes."""
     # Normalize pivot_spec to a list of pivot groups, each specifying columns to pivot together.
@@ -88,7 +103,7 @@ def _pivot_single_axis[ValueArrayT: ValueArray](
     # the axis order).
     for pivot_cols in reversed(pivot_groups):
         values, labels = _pivot_single_group(
-            xp, values, labels, axis, pivot_cols, fill_value
+            xp, values, labels, axis, pivot_cols, fill_value, unique_frames
         )
 
     return values, labels
@@ -111,8 +126,10 @@ def _pivot_single_group[ValueArrayT: ValueArray](
     axis: int,
     pivot_cols: list[str],
     fill_value: Any,
+    unique_frames: list[Any],
 ) -> tuple[ValueArrayT, AxisFrames]:
-    """Pivot a single group of columns into a new axis."""
+    """Pivot a single group of columns into a new axis. The new label frames are added
+    to `unique_frames`."""
 
     labels_df = labels[axis]
     if labels_df is None:
@@ -125,50 +142,54 @@ def _pivot_single_group[ValueArrayT: ValueArray](
     if not keep_cols:
         return values, labels
 
-    # Add a row index to track original positions.
-    labels_with_idx = labels_df.with_row_index("__idx")
-
-    # Determine unique combinations of keep columns (these become the new axis labels).
-    keep_labels = labels_df.select(keep_cols).unique(maintain_order=True)
-
-    # Determine unique combinations of pivot columns (these become the new axis to insert).
-    pivot_labels = labels_df.select(pivot_cols).unique(maintain_order=True)
-
-    # Build a cross join to get all (keep, pivot) combinations, then join with original data to find
-    # the row indices.
-    all_combinations = (
-        keep_labels
-        .with_row_index("__keep_idx")
-        .lazy()
-        .join(pivot_labels.with_row_index("__pivot_idx").lazy(), how="cross")
+    # The unique combinations of the kept columns become the labels of the first new axis,
+    # and the unique combinations of the pivot columns become the labels of the second new
+    # axis. Each gets a row index, which is its code.
+    keep_labels = (
+        labels_df.select(keep_cols).unique(maintain_order=True).with_row_index("__keep")
     )
-    all_combinations = all_combinations.join(
-        labels_with_idx.lazy(), on=keep_cols + pivot_cols, how="left"
+    pivot_labels = (
+        labels_df
+        .select(pivot_cols)
+        .unique(maintain_order=True)
+        .with_row_index("__pivot")
     )
 
-    # Sort to ensure consistent ordering by keep and pivot indices. Since we are sorting on the
-    # numerical index columns we added, this is always possible.
-    all_combinations = all_combinations.sort("__keep_idx", "__pivot_idx")
+    # Two joins give each row of the labels its codes. The codes are placed with a scatter
+    # on a row index, so they do not depend on the row order of the joins.
+    coded = (
+        labels_df
+        .with_row_index("__row")
+        .join(keep_labels, on=keep_cols, how="left")
+        .join(pivot_labels, on=pivot_cols, how="left")
+    )
+    if coded["__keep"].is_null().any() or coded["__pivot"].is_null().any():
+        raise ValueError("Cannot pivot label columns that have null values.")
+    n_keep, n_pivot = len(keep_labels), len(pivot_labels)
+    flat_codes = coded["__keep"].to_numpy().astype(np.int64) * n_pivot + coded[
+        "__pivot"
+    ].to_numpy().astype(np.int64)
 
-    # Extract the row indices.
-    row_idx = all_combinations.select("__idx").collect()
-
-    # Check for missing values before processing.
-    has_missing = row_idx.select(nw.all().is_null().any()).item()
+    # A count above 1 is a repeated label row, and a count of 0 is a missing entry. This
+    # is also the check for unique rows of the pivoted labels.
+    counts = np.bincount(flat_codes, minlength=n_keep * n_pivot)
+    if counts.max(initial=0) > 1:
+        raise DuplicateLabelError(
+            f"Cannot pivot axis {axis}, because its labels have a repeated row."
+        )
+    has_missing = bool((counts == 0).any())
     if has_missing and fill_value is _NO_FILL:
         raise ValueError("Missing pivot combinations and no `fill_value` provided.")
 
-    # Convert the indices to an 2D array for indexing into the values array.
-    value_idx = row_idx["__idx"].to_numpy().reshape(len(keep_labels), len(pivot_labels))
+    # The position of each (keep, pivot) combination in the values, or -1 when missing.
+    positions = np.full(n_keep * n_pivot, -1, dtype=np.int64)
+    positions[flat_codes] = coded["__row"].to_numpy()
+    value_idx = positions.reshape(n_keep, n_pivot)
 
-    missing_mask = np.isnan(value_idx.astype(float)) if has_missing else None
+    missing_mask = value_idx < 0 if has_missing else None
     # Replace missing indices with 0 temporarily for indexing (these will later be filled
     # with `fill_value`).
-    value_idx_valid = (
-        value_idx.astype(int)
-        if missing_mask is None
-        else np.where(missing_mask, 0, value_idx).astype(int)
-    )
+    value_idx_valid = np.where(value_idx < 0, 0, value_idx)
 
     # The array API defines `take` for a one-dimensional index only, so the index is
     # flattened and the new axes are restored by a reshape.
@@ -191,8 +212,11 @@ def _pivot_single_group[ValueArrayT: ValueArray](
         mask = xp.asarray(missing_mask.reshape(mask_shape))
         new_values = xp.where(mask, fill_value, new_values)
 
-    # Insert labels in the correct place.
-    new_labels = [*labels[:axis], keep_labels, pivot_labels, *labels[axis + 1 :]]
+    # Insert labels in the correct place. The new frames have unique rows.
+    keep_frame = keep_labels.drop("__keep")
+    pivot_frame = pivot_labels.drop("__pivot")
+    unique_frames.extend([keep_frame, pivot_frame])
+    new_labels = [*labels[:axis], keep_frame, pivot_frame, *labels[axis + 1 :]]
 
     return new_values, new_labels
 
@@ -230,6 +254,9 @@ def unpivot[ArrayT: AnyEagerFrameLabeledArray](
     # Extract shape and labels.
     shape = arr.shape()
     labels = arr.labels()
+    # Whether the rows of the frame of each axis are known to be unique. A merged axis has
+    # the product of the rows of its axes, which is unique when each of them is unique.
+    unique = [arr._labels.known_unique(axis) for axis in range(len(labels))]
 
     for first_axis, last_axis in reversed(axes_to_merge):
         axes_labels = labels[first_axis : last_axis + 1]
@@ -241,29 +268,38 @@ def unpivot[ArrayT: AnyEagerFrameLabeledArray](
             # All axes are unlabeled, so we can simply merge them together into
             # one unlabeled axis.
             merged_axis_labels = None
+            merged_unique = False
         else:
             axes_labels = cast(list[AnyDataFrame], axes_labels)
-
-            # Create the merged labels as a cross product of the axes. Add row
-            # numbers to ensure the result has the correct (row-major) order.
-            row_index_columns = tuple(f"__index{i}" for i in range(len(axes_labels)))
-            merged_axis_labels = (
-                axes_labels[0].with_row_index(row_index_columns[0]).lazy()
-            )
-            for i, axis_labels in enumerate(axes_labels[1:]):
-                merged_axis_labels = merged_axis_labels.join(
-                    axis_labels.with_row_index(row_index_columns[i + 1]).lazy(),
-                    how="cross",
+            all_columns = [column for frame in axes_labels for column in frame.columns]
+            repeated = sorted({c for c in all_columns if all_columns.count(c) > 1})
+            if repeated:
+                raise ValueError(
+                    f"Cannot merge axes whose labels share the column names {repeated}."
                 )
-            merged_axis_labels = (
-                merged_axis_labels
-                .sort(row_index_columns)
-                .drop(row_index_columns)
-                .collect()
+
+            # The merged labels are the product of the axes in row-major order. The rows of
+            # each frame are repeated and tiled to the size of the product, and the frames
+            # are put next to each other.
+            sizes = [len(frame) for frame in axes_labels]
+            merged_axis_labels = nw.concat(
+                [
+                    frame[
+                        np.tile(
+                            np.repeat(np.arange(size), math.prod(sizes[i + 1 :])),
+                            math.prod(sizes[:i]),
+                        ),
+                        :,
+                    ]
+                    for i, (frame, size) in enumerate(zip(axes_labels, sizes))
+                ],
+                how="horizontal",
             )
+            merged_unique = all(unique[first_axis : last_axis + 1])
 
         # Replace the existing labels by the merged ones.
         labels = (*labels[:first_axis], merged_axis_labels, *labels[last_axis + 1 :])
+        unique = [*unique[:first_axis], merged_unique, *unique[last_axis + 1 :]]
         # Replace the corresponding shape entries by their product.
         shape = (
             *shape[:first_axis],
@@ -274,4 +310,7 @@ def unpivot[ArrayT: AnyEagerFrameLabeledArray](
     # Extract and reshape the values.
     values = arr.array_namespace.reshape(arr.values(), shape)
 
-    return arr.from_values_and_labels(values, labels)
+    new_labels = Labels(
+        labels, unique_axes=[axis for axis, is_unique in enumerate(unique) if is_unique]
+    )
+    return type(arr)(new_labels, values)

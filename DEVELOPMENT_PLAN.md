@@ -49,6 +49,7 @@ request is the branch of the previous stage. A stage is complete when its tests 
 | 2     | `add-accessors-and-conversions`    | `fix-defects-backend-independence` | [#3](https://github.com/nardi/polder/pull/3) | Complete |
 | 3     | `add-elementwise-functions`        | `add-accessors-and-conversions`    | [#4](https://github.com/nardi/polder/pull/4) | Complete |
 | 4     | `add-reductions`                   | `add-elementwise-functions`        | [#5](https://github.com/nardi/polder/pull/5) | Complete |
+| 5     | `add-axis-manipulation`            | `add-reductions`                   | [#6](https://github.com/nardi/polder/pull/6) | Complete |
 
 ### Stage 0
 
@@ -203,6 +204,36 @@ places.
 `argmin`, `argmax` and the cumulative functions need an `axis` for an array that does
 not have one dimension. Property tests are in `tests/operations/test_properties.py`.
 Stage 5 adds the property tests for `concat`, `permute_dims` and the `pivot` round trip.
+
+### Stage 5
+
+The axis functions, `concat`, `stack`, `unstack`, `broadcast_arrays`, the check for
+unique labels and the new `pivot` and `unpivot` are in the eager implementation. The
+lazy implementation has none of them yet. The suite has 2214 passing and 73 skipped
+tests. At 1 000 000 entries, `pivot` takes 39 ms against 125 ms, and `unpivot` takes 8.4
+ms against 13.9 ms.
+
+The implementation differs from the text of [Stage 5](#stage-5-axis-manipulation) in six
+places.
+
+1. `Labels` stores the state of the unique rows by the identity of the frame. `derive`
+   creates labels from frames of other labels and keeps the state of a frame that is the
+   same object. `ensure_unique` runs the check and stores the result.
+   `select_along_axis` in `polder/eager/axes.py` is the one function that selects or
+   reorders the entries of an axis with positions, and `flip`, `roll`, `take` and
+   `sort_by_labels` use it.
+2. An operation dispatches on the entries of a list or a tuple as well, so
+   `concat([a, b])` works. A call with an empty list raises `ValueError`.
+3. `pivot` does not call `ensure_unique`. The count of its codes finds a repeated row,
+   and it raises `DuplicateLabelError`.
+4. `unpivot` of axes that share a column name raises `ValueError`. The cross join of the
+   earlier version added the suffix `_right` to such a column.
+5. `concat` and `stack` do not mark the new frame as unique, and `concat` does not check
+   its rows. A repeated position in `take` or in an index array clears the state.
+6. A case in `tests/operations/cases.py` has the fields `build_labels` and
+   `expected_labels` for functions whose labels are not a renaming of the input labels.
+   `unstack` and `broadcast_arrays` return tuples, so they are in `EXCLUDED` and are
+   tested in `tests/operations/test_axes.py`.
 
 ## Goals from the README
 

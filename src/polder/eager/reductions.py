@@ -31,7 +31,7 @@ def _reduced_labels[ArrayT: AnyEagerFrameLabeledArray](
         if keepdims
         else tuple(frame for i, frame in enumerate(array._labels) if i not in axes)
     )
-    return type(array)(Labels(labels), values)
+    return type(array)(Labels.derive(labels, array._labels), values)
 
 
 def _floating(xp: Namespace, values: Any) -> Any:
@@ -152,7 +152,10 @@ def _generate_reduction(
             )
             labels = list(array._labels)
             labels[over_axis] = groups.labels
-            return type(array)(Labels(labels), values)
+            # The groups are unique by construction.
+            return type(array)(
+                Labels.derive(labels, array._labels, unique_axes=[over_axis]), values
+            )
 
         axes = normalize_axes(axis, len(array._labels))
         values = select(array.array_namespace)(
