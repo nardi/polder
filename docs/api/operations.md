@@ -148,6 +148,60 @@ with `from_values_and_labels`. The code then states the labels.
 
 ::: polder.operations.binary.clip
 
+## Reductions
+
+A reduction combines the entries along one or more axes. It removes the reduced axes and
+their labels. With `keepdims=True`, a reduced axis stays as an unlabeled axis of size 1,
+which broadcasts in a later binary operation. The argument `axis` accepts an integer, a
+negative integer that counts from the last axis, a tuple of integers, or `None` for all
+axes. A reduction over all axes returns an array with zero dimensions.
+
+| Function | Meaning |
+| --- | --- |
+| `sum`, `prod`, `mean` | Sum, product and mean. `sum` and `prod` accept `dtype`. |
+| `min`, `max` | Smallest and largest entry. |
+| `std`, `var` | Standard deviation and variance. They accept `correction`. |
+| `all`, `any` | Test whether all or any entry is true. |
+| `count_nonzero` | The number of entries that are not zero. |
+| `argmin`, `argmax` | The position of the smallest and the largest entry along one axis. |
+| `cumulative_sum`, `cumulative_prod` | Cumulative sum and product along one axis. The labels do not change. |
+
+The functions `argmin` and `argmax` return positions in the stored order of the labels of the
+axis, as the array API defines them. A position is only valid for the label order of that
+array. The cumulative functions accumulate in the stored order. Call `sort_by_labels` first when the order must
+follow the labels.
+
+### Reducing over label columns
+
+The argument `over` is an alternative to `axis`. It is a mapping from an axis to the label
+columns of that axis that the reduction combines. The entries that have equal values in the
+other label columns form a group, and the result has one row for each group, in the order of
+the first appearance of the group. This gives the result of a `pivot` of the columns followed
+by a reduction along the new axis, without the dense intermediate array.
+
+```python
+import numpy as np
+import polars as pl
+
+import polder as pld
+
+labels = pl.DataFrame({
+    "city": ["Amsterdam", "Amsterdam", "Utrecht", "Utrecht", "Utrecht"],
+    "district": ["a", "b", "a", "b", "c"],
+})
+sales = pld.from_values_and_labels(np.array([1.0, 2.0, 3.0, 4.0, 5.0]), [labels])
+
+per_city = pld.sum(sales, over={0: ["district"]})
+assert per_city.values().tolist() == [3.0, 12.0]
+assert per_city.labels(0)["city"].to_list() == ["Amsterdam", "Utrecht"]
+```
+
+NumPy and JAX arrays use a scatter of their library for the groups. Other array libraries use
+a padded form that has one row for each group and one column for each member. It raises a
+`ValueError` when the groups are so uneven that the padded form needs more than 8 times as
+many cells as the array has entries. `argmin` and `argmax` do not accept `over`. The lazy
+implementation does not support reductions yet.
+
 ## Alignment
 
 The `align` function reorders arrays so that their labels match. See

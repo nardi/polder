@@ -35,8 +35,12 @@ class Case:
     axes: tuple[tuple[str, ...], ...] | None = None
     """The name of each axis of each input. Axes with the same name have the same labels.
     The default gives each input the names `a`, `b`, `c`, and so on."""
-    result_axes: tuple[str, ...] | None = None
-    """The name of each axis of the result. The default is the names of the first input."""
+    result_axes: tuple[str | None, ...] | None = None
+    """The name of each axis of the result, with `None` for an unlabeled axis. The default
+    is the names of the first input."""
+    covers: str | None = None
+    """The name of the public function that the case tests, when it differs from the name
+    of the case."""
     lazy: bool = False
     """Whether the lazy implementation supports the function."""
     jit: bool = True
@@ -242,6 +246,119 @@ def _function_cases() -> list[Case]:
     return cases
 
 
+_REDUCTIONS: dict[str, tuple[str, Callable[..., Any]]] = {
+    "sum": ("any", np.sum),
+    "prod": ("small", np.prod),
+    "mean": ("any", np.mean),
+    "min": ("any", np.min),
+    "max": ("any", np.max),
+    "std": ("any", np.std),
+    "var": ("any", np.var),
+    "all": ("bool", np.all),
+    "any": ("bool", np.any),
+    "count_nonzero": ("integer", np.count_nonzero),
+}
+
+
+def _reduction_cases() -> list[Case]:
+    """Each reduction with an integer axis, a negative axis, a tuple of axes, all axes and
+    `keepdims`."""
+    cases: list[Case] = []
+    variants: dict[str, dict[str, Any]] = {
+        "axis0": {"axis": 0},
+        "axis_last": {"axis": -1},
+        "axes": {"axis": (0, 2)},
+        "all_axes": {"axis": None},
+        "keepdims": {"axis": 1, "keepdims": True},
+    }
+    # The inputs have the axes a, b and c, so that a tuple of axes can be tested.
+    for name, (domain, reference) in _REDUCTIONS.items():
+        for variant, arguments in variants.items():
+            axis = arguments["axis"]
+            keepdims = arguments.get("keepdims", False)
+            axes = (
+                (0, 1, 2)
+                if axis is None
+                else ((axis,) if isinstance(axis, int) else axis)
+            )
+            kept = tuple(
+                None if keepdims and i in {a % 3 for a in axes} else n
+                for i, n in enumerate("abc")
+                if keepdims or i not in {a % 3 for a in axes}
+            )
+            cases.append(
+                Case(
+                    name=f"{name}_{variant}",
+                    covers=name,
+                    function=lambda x, name=name, arguments=arguments: getattr(
+                        pld, name
+                    )(x, **arguments),
+                    reference=lambda x, reference=reference, arguments=arguments: (
+                        reference(x, **arguments)
+                    ),
+                    domain=domain,
+                    shapes=((2, 3, 4),),
+                    axes=(("a", "b", "c"),),
+                    result_axes=kept,
+                )
+            )
+    return cases
+
+
+def _position_and_cumulative_cases() -> list[Case]:
+    cases: list[Case] = []
+    for name, reference in (("argmin", np.argmin), ("argmax", np.argmax)):
+        for variant, arguments in {
+            "axis0": {"axis": 0},
+            "axis_last": {"axis": -1},
+            "keepdims": {"axis": 1, "keepdims": True},
+        }.items():
+            axis = arguments["axis"] % 3
+            keepdims = arguments.get("keepdims", False)
+            kept = tuple(
+                None if keepdims and i == axis else n
+                for i, n in enumerate("abc")
+                if keepdims or i != axis
+            )
+            cases.append(
+                Case(
+                    name=f"{name}_{variant}",
+                    covers=name,
+                    function=lambda x, name=name, arguments=arguments: getattr(
+                        pld, name
+                    )(x, **arguments),
+                    reference=lambda x, reference=reference, arguments=arguments: (
+                        reference(x, **arguments)
+                    ),
+                    shapes=((2, 3, 4),),
+                    axes=(("a", "b", "c"),),
+                    result_axes=kept,
+                )
+            )
+    for name, reference, domain in (
+        ("cumulative_sum", np.cumsum, "any"),
+        ("cumulative_prod", np.cumprod, "small"),
+    ):
+        for axis in (0, -1):
+            cases.append(
+                Case(
+                    name=f"{name}_axis{axis}",
+                    covers=name,
+                    function=lambda x, name=name, axis=axis: getattr(pld, name)(
+                        x, axis=axis
+                    ),
+                    reference=lambda x, reference=reference, axis=axis: reference(
+                        x, axis=axis
+                    ),
+                    domain=domain,
+                    shapes=((2, 3, 4),),
+                    axes=(("a", "b", "c"),),
+                    result_axes=("a", "b", "c"),
+                )
+            )
+    return cases
+
+
 def _accessor_cases() -> list[Case]:
     """The functions of stage 2, which create an array from one array."""
     return [
@@ -295,7 +412,12 @@ def _accessor_cases() -> list[Case]:
 
 
 CASES: list[Case] = (
-    _unary_cases() + _binary_cases() + _function_cases() + _accessor_cases()
+    _unary_cases()
+    + _binary_cases()
+    + _function_cases()
+    + _accessor_cases()
+    + _reduction_cases()
+    + _position_and_cumulative_cases()
 )
 
 # Public names that have no entry in the table, each with the reason.
@@ -362,7 +484,7 @@ def input_axes(case: Case) -> tuple[tuple[str, ...], ...]:
     return tuple(AXIS_NAMES[: len(shape)] for shape in case.shapes)
 
 
-def result_axis_names(case: Case) -> tuple[str, ...]:
+def result_axis_names(case: Case) -> tuple[str | None, ...]:
     """The names of the axes of the result of a case."""
     return case.result_axes if case.result_axes is not None else input_axes(case)[0]
 
@@ -393,7 +515,10 @@ def make_labels(case: Case, input_index: int) -> list[pl.DataFrame]:
     ]
 
 
-def make_result_labels(case: Case) -> list[pl.DataFrame]:
+def make_result_labels(case: Case) -> list[pl.DataFrame | None]:
     """Make the label frames that the result of a case has."""
     sizes = axis_sizes(case)
-    return [make_axis_labels(name, sizes[name]) for name in result_axis_names(case)]
+    return [
+        make_axis_labels(name, sizes[name]) if name is not None else None
+        for name in result_axis_names(case)
+    ]

@@ -39,6 +39,22 @@ from polder.operations.conversion import convert
 from polder.operations.creation import from_frame, from_values_and_labels
 from polder.operations.data_types import astype, to_device
 from polder.operations.like import empty_like, full_like, ones_like, zeros_like
+from polder.operations.reductions import all_ as all
+from polder.operations.reductions import any_ as any
+from polder.operations.reductions import (
+    argmax,
+    argmin,
+    count_nonzero,
+    cumulative_prod,
+    cumulative_sum,
+    mean,
+    prod,
+    std,
+    var,
+)
+from polder.operations.reductions import max_ as max
+from polder.operations.reductions import min_ as min
+from polder.operations.reductions import sum_ as sum
 from polder.operations.unary import abs_ as abs
 from polder.operations.unary import (
     acos,
@@ -141,6 +157,21 @@ __all__ = [
     "where",
     "map_elementwise",
     "pow",
+    # Reductions
+    "prod",
+    "mean",
+    "std",
+    "var",
+    "count_nonzero",
+    "argmin",
+    "argmax",
+    "cumulative_sum",
+    "cumulative_prod",
+    "sum",
+    "min",
+    "max",
+    "all",
+    "any",
     # Unary operations
     "pos",
     "neg",

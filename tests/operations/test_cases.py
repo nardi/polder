@@ -49,10 +49,9 @@ def _assert_values_close(actual, expected):
 
 
 def _assert_labels_equal(result, expected_frames):
+    shape = [len(frame) if frame is not None else 1 for frame in expected_frames]
     assert Labels(result.labels()) == Labels(
-        pld.from_values_and_labels(
-            np.zeros([len(frame) for frame in expected_frames]), expected_frames
-        ).labels()
+        pld.from_values_and_labels(np.zeros(shape), expected_frames).labels()
     )
 
 
@@ -157,6 +156,6 @@ def test_jit(case: Case):
 
 def test_all_public_functions_have_a_case():
     """Each public name has an entry in the table or a reason to be excluded."""
-    tested = {case.name for case in CASES} | set(EXCLUDED)
+    tested = {case.covers or case.name for case in CASES} | set(EXCLUDED)
     missing = [name for name in pld.__all__ if name not in tested]
     assert not missing, f"Public names without a case or a reason: {missing}"

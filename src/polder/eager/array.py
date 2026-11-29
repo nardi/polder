@@ -15,6 +15,7 @@ import polder.eager.binary as binary
 import polder.eager.data_types as data_types
 import polder.eager.like as like
 import polder.eager.map as map_module
+import polder.eager.reductions as reductions
 import polder.eager.unary as unary
 import polder.operations.align as operation_align
 from polder.eager.align import align
@@ -486,4 +487,5 @@ data_types.register_operations(EagerFrameLabeledArray)
 like.register_operations(EagerFrameLabeledArray)
 binary.register_operations(EagerFrameLabeledArray)
 map_module.register_operations(EagerFrameLabeledArray)
+reductions.register_operations(EagerFrameLabeledArray)
 operation_align.register(EagerFrameLabeledArray, align)
