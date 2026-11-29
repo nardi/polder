@@ -58,6 +58,7 @@ request is the branch of the previous stage. A stage is complete when its tests 
 | 11    | `add-backend-matrix`               | `add-lazy-function-parity`         | [#12](https://github.com/nardi/polder/pull/12) | Complete |
 | 12    | `add-indexed-array`                | `add-backend-matrix`               | [#13](https://github.com/nardi/polder/pull/13) | Complete |
 | 13    | `add-deferred-array`               | `add-indexed-array`                | [#14](https://github.com/nardi/polder/pull/14) | Complete |
+| 14    | `add-numpy-protocols`              | `add-deferred-array`               | PR                                             | Complete |
 
 ### Stage 0
 
@@ -536,6 +537,49 @@ alignment. A later change can try to make the checks cheaper.
 
 The guide `docs/guide/deferred-arrays.md` and the API page `docs/api/deferred.md`
 describe the type.
+### Stage 14
+
+The mixin `NumpyProtocolMixin` in `polder/numpy_protocol/mixin.py` defines
+`__array_ufunc__`, `__array_function__` and the raising `__array__`. The module
+`ufuncs.py` has the tables of ufunc names and `dispatch_ufunc`. The module
+`functions.py` has the registry `FUNCTION_ADAPTERS`, one adapter for each NumPy
+function, and `dispatch_function`. All three implementations inherit the mixin, and the
+modules import `polder` when a function is called, so the subpackage has no import
+cycle.
+
+The full suite, with the docs tests, has 7347 passing tests and 282 skipped tests.
+
+The implementation differs from the step list in the following ways.
+
+1. The ufunc table has 64 ufuncs. The handler of `reduce` maps six ufuncs and uses the
+   default `axis=0` of NumPy. The handler does not map `np.reciprocal`, `np.fmax`,
+   `np.fmin`, `np.divmod`, `np.modf` and `np.vecdot`. A call with these ufuncs raises
+   `TypeError` from NumPy.
+2. The adapters have the parameters of the NumPy function. An argument that polder does
+   not support raises `TypeError` with the name of the argument. The value `None` and
+   `where=True` count as defaults.
+3. A NumPy function that has no adapter raises `TypeError`. The message names the
+   alternative of the table in [NumPy protocols](#numpy-protocols) for six functions and
+   `np.<name>(array.values())` for all others.
+4. `__array_function__` returns `NotImplemented` when an argument has a type that is
+   neither a frame-labeled array nor a NumPy array.
+5. `np.squeeze` without `axis` raises `TypeError`, because polder removes only axes that
+   are named.
+6. A NumPy array operand with more than zero dimensions makes NumPy raise `TypeError`
+   with the message of NumPy. The dispatch does not add a message.
+7. `np.nextafter` on a lazy array raises `NotImplementedError`, because the lazy
+   implementation has no `nextafter`.
+
+`tests/numpy_protocol/test_protocols.py` has a test for each ufunc and each adapter on
+the three implementations. It compares the result with the NumPy call on the values.
+Further tests cover the rejected arguments, the messages with alternatives, the
+completeness of the tables, the dispatch under `jax.jit` and the plans of lazy arrays,
+which are equal for `np.add` and `pld.add`. The test of D21 in `test_defects.py` now
+expects the results of the polder functions. The guide `docs/guide/numpy-protocols.md`
+describes the protocols.
+
+The guide of stage 12 had a code block without the `continuation` tag, so the docs tests
+failed. This branch corrects it.
 ## Goals from the README
 
 | Id  | Goal                                                                                                                                                           |
