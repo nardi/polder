@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple, cast
 
 import narwhals as nw
 
+from polder.lazy.frames import with_index
 from polder.protocols.array import AxesSlice, AxisLabelsToPivot
 
 if TYPE_CHECKING:
@@ -86,12 +87,11 @@ def pivot[
             arr_attrs, axis, axis_labels_to_pivot[axis], fill_value
         )
 
-    return type(arr)(
-        arr_attrs.indexed_labels,
-        arr_attrs.values,
-        arr_attrs.shape,
-        arr_attrs.n_dims,
-        arr_attrs.frame_ns,
+    return arr._replace(
+        _indexed_labels=arr_attrs.indexed_labels,
+        _values=arr_attrs.values,
+        _shape=arr_attrs.shape,
+        _n_dims=arr_attrs.n_dims,
     )
 
 
@@ -146,7 +146,7 @@ def _pivot_single_group[FrameT: (nw.DataFrame[Any], nw.LazyFrame[Any])](
         labels_frame
         .select(nw.col("__index").alias("__orig_index"), *keep_cols)
         .unique(keep_cols)
-        .with_row_index("__index", order_by="__orig_index")
+        .pipe(with_index, "__index", order_by="__orig_index")
         .drop("__orig_index")
     )
 
@@ -156,7 +156,7 @@ def _pivot_single_group[FrameT: (nw.DataFrame[Any], nw.LazyFrame[Any])](
         labels_frame
         .select(nw.col("__index").alias("__orig_index"), *pivot_cols)
         .unique(pivot_cols)
-        .with_row_index("__index", order_by="__orig_index")
+        .pipe(with_index, "__index", order_by="__orig_index")
         .drop("__orig_index")
     )
 
@@ -331,7 +331,7 @@ def unpivot[
                     )
                     for idx_col, frame in zip(index_columns, axes_labels)
                 ],
-            ).with_row_index("__index", order_by=index_columns)
+            ).pipe(with_index, "__index", order_by=index_columns)
 
             value_idx_mapping = merged_axis_labels.select(*index_columns, "__index")
 
@@ -374,4 +374,6 @@ def unpivot[
 
         n_dims -= axes_removed
 
-    return type(arr)(indexed_labels, values, shape, n_dims, arr._frame_ns)
+    return arr._replace(
+        _indexed_labels=indexed_labels, _values=values, _shape=shape, _n_dims=n_dims
+    )

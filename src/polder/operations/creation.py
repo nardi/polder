@@ -28,6 +28,7 @@ def from_values_and_labels(
     labels: Iterable[pl.DataFrame | None],
     *,
     implementation: Literal[FrameLabeledArrayImplementation.LAZY],
+    lazy_backend: Any = ...,
 ) -> LazyFrameLabeledArray[nw.DataFrame[pl.DataFrame], nw.LazyFrame[pl.LazyFrame]]: ...
 
 
@@ -37,6 +38,7 @@ def from_values_and_labels(
     labels: Iterable[IntoDataFrameT | None],
     *,
     implementation: Literal[FrameLabeledArrayImplementation.LAZY],
+    lazy_backend: Any = ...,
 ) -> LazyFrameLabeledArray[nw.DataFrame[IntoDataFrameT], Any]: ...
 
 
@@ -54,6 +56,7 @@ def from_values_and_labels(
     labels: Iterable[IntoDataFrameT | None],
     *,
     implementation: FrameLabeledArrayImplementation = EAGER,
+    lazy_backend: Any = None,
 ) -> FrameLabeledArray[nw.DataFrame[IntoDataFrameT], Any]:
     """Create a frame-labeled array from a value array and a label frame per axis.
 
@@ -69,6 +72,10 @@ def from_values_and_labels(
         labels: One label frame (or None) per axis, in axis order. Each frame is anything
             Narwhals can wrap, such as a Polars DataFrame.
         implementation: The implementation to build. Defaults to EAGER.
+        lazy_backend: The backend of the lazy frames of a LAZY array, as the argument
+            `backend` of `lazy` in Narwhals accepts it, such as `"duckdb"`. The default
+            is the lazy frame type of the backend of the label frames. The EAGER
+            implementation ignores this argument.
 
     Returns:
         A frame-labeled array of the requested implementation, wrapping the given values
@@ -87,7 +94,9 @@ def from_values_and_labels(
                 )
             return EagerFrameLabeledArray.from_values_and_labels(values, label_dfs)
         case FrameLabeledArrayImplementation.LAZY:
-            return LazyFrameLabeledArray.from_values_and_labels(values, label_dfs)
+            return LazyFrameLabeledArray.from_values_and_labels(
+                values, label_dfs, lazy_backend=lazy_backend
+            )
     raise NotImplementedError()
 
 
@@ -97,6 +106,7 @@ def from_frame(
     *,
     value_column: str = "value",
     implementation: Literal[FrameLabeledArrayImplementation.LAZY] = ...,
+    lazy_backend: Any = ...,
     array_namespace: Any = ...,
 ) -> LazyFrameLabeledArray[nw.DataFrame[pl.DataFrame], nw.LazyFrame[pl.LazyFrame]]: ...
 
@@ -107,6 +117,7 @@ def from_frame(
     *,
     value_column: str = "value",
     implementation: Literal[FrameLabeledArrayImplementation.LAZY] = ...,
+    lazy_backend: Any = ...,
     array_namespace: Any = ...,
 ) -> LazyFrameLabeledArray[nw.DataFrame[IntoDataFrameT], Any]: ...
 
@@ -127,6 +138,7 @@ def from_frame(
     value_column: str = "value",
     implementation: FrameLabeledArrayImplementation = LAZY,
     array_namespace: Any = np,
+    lazy_backend: Any = None,
 ) -> FrameLabeledArray[nw.DataFrame[IntoDataFrameT], Any]:
     """Create a one-dimensional frame-labeled array from a single frame in long format.
 
@@ -143,13 +155,17 @@ def from_frame(
             value column is converted to NumPy first and then with the function
             `asarray` of this namespace. The default is NumPy. The LAZY implementation
             ignores this argument.
+        lazy_backend: The backend of the lazy frames of a LAZY array, as for
+            `from_values_and_labels`.
 
     Returns:
         A one-dimensional frame-labeled array of the requested implementation.
     """
     match implementation:
         case FrameLabeledArrayImplementation.LAZY:
-            return LazyFrameLabeledArray.from_frame(frame, value_column=value_column)
+            return LazyFrameLabeledArray.from_frame(
+                frame, value_column=value_column, lazy_backend=lazy_backend
+            )
         case FrameLabeledArrayImplementation.EAGER:
             values = array_namespace.asarray(frame[value_column].to_numpy())
             labels = frame.drop(value_column)

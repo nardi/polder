@@ -41,4 +41,4 @@ def swap_axes[ArrayT: AnyLazyFrameLabeledArray](
         )
         .alias("axis")
     )
-    return type(array)(tuple(labels), values, shape, array._n_dims, array._frame_ns)
+    return array._replace(_indexed_labels=tuple(labels), _values=values, _shape=shape)

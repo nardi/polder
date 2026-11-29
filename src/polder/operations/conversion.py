@@ -37,6 +37,7 @@ if TYPE_CHECKING:
         array: EagerFrameLabeledArray[nw.DataFrame[pl.DataFrame], Any],
         *,
         implementation: Literal[FrameLabeledArrayImplementation.LAZY],
+        lazy_backend: Any = ...,
     ) -> LazyFrameLabeledArray[
         nw.DataFrame[pl.DataFrame], nw.LazyFrame[pl.LazyFrame]
     ]: ...
@@ -47,6 +48,7 @@ def convert[ExternalFrameT: AnyDataFrame](
     array: EagerFrameLabeledArray[ExternalFrameT, Any],
     *,
     implementation: Literal[FrameLabeledArrayImplementation.LAZY],
+    lazy_backend: Any = ...,
 ) -> LazyFrameLabeledArray[ExternalFrameT, Any]: ...
 
 
@@ -55,6 +57,7 @@ def convert[LabelFrameT: AnyDataFrame](
     array: FrameLabeledArray[LabelFrameT, Any],
     *,
     implementation: Literal[FrameLabeledArrayImplementation.LAZY],
+    lazy_backend: Any = ...,
 ) -> LazyFrameLabeledArray[LabelFrameT, Any]: ...
 
 
@@ -70,6 +73,7 @@ def convert(
     array: FrameLabeledArray[Any, Any],
     *,
     implementation: FrameLabeledArrayImplementation = EAGER,
+    lazy_backend: Any = None,
 ) -> FrameLabeledArray[Any, Any]:
     """Convert a FrameLabeledArray to a different implementation.
 
@@ -79,6 +83,9 @@ def convert(
     Args:
         array: The array to convert.
         implementation: The target implementation. Defaults to EAGER.
+        lazy_backend: The backend of the lazy frames, when the target is LAZY, as for
+            `from_values_and_labels`. An array that is already lazy is returned
+            unchanged, also when its backend is another one.
 
     Returns:
         The array in the target implementation.
@@ -94,6 +101,6 @@ def convert(
             if implementation_of(array) == LAZY:
                 return array
             return LazyFrameLabeledArray.from_values_and_labels(
-                array.values(), array.labels()
+                array.values(), array.labels(), lazy_backend=lazy_backend
             )
     raise NotImplementedError()
