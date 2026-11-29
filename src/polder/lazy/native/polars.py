@@ -12,7 +12,7 @@ def column(name: str) -> pl.Expr:
 
 
 def with_column(frame: Any, name: str, expression: pl.Expr) -> Any:
-    """Replace a column of a Polars frame by an expression."""
+    """Replace a column of a Polars frame by an expression, or add the column."""
     return frame.with_columns(expression.alias(name))
 
 
@@ -77,3 +77,18 @@ def expm1(expression: pl.Expr) -> pl.Expr:
         .then(u)
         .otherwise((u - 1.0) * expression / u.log())
     )
+
+
+def atan2(y: pl.Expr, x: pl.Expr) -> pl.Expr:
+    return pl.arctan2(y, x)
+
+
+def aggregate(frame: Any, keys: list[str], expression: pl.Expr, output: str) -> Any:
+    """Aggregate a Polars frame for each group of `keys`."""
+    if keys:
+        return frame.group_by(keys).agg(expression.alias(output))
+    return frame.select(expression.alias(output))
+
+
+def prod(expression: pl.Expr) -> pl.Expr:
+    return expression.product()

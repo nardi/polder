@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any, cast
 
 import narwhals as nw
@@ -13,8 +14,10 @@ from polder.config import auto_align
 from polder.lazy.align import align
 from polder.lazy.checks import merge_checks
 from polder.lazy.dtypes import cast_like_numpy, numpy_dtype
+from polder.lazy.elementwise import elementwise
 from polder.lazy.frames import INDEX_DTYPE
 from polder.lazy.indexing import getitem
+from polder.utils.axis import contracted_axes, normalize_axis
 
 if TYPE_CHECKING:
     from polder.lazy.array import AnyLazyFrameLabeledArray
@@ -177,8 +180,135 @@ def matmul[ArrayT: AnyLazyFrameLabeledArray](left: ArrayT, right: ArrayT) -> Arr
     return cast(ArrayT, result)
 
 
+def tensordot[ArrayT: AnyLazyFrameLabeledArray](
+    x1: ArrayT,
+    x2: ArrayT,
+    /,
+    *,
+    axes: int | tuple[Sequence[int], Sequence[int]] = 2,
+) -> ArrayT:
+    """Contract two lazy arrays along pairs of axes.
+
+    The value frames are joined on the contracted axes, after the labels of each pair are
+    aligned. The products are summed in a `group_by` on the axes that stay. Without a
+    contracted axis, the frames are joined without a key, which gives the outer product."""
+    from polder.lazy.array import LazyFrameLabeledArray
+
+    if not (
+        isinstance(x1, LazyFrameLabeledArray) and isinstance(x2, LazyFrameLabeledArray)
+    ):
+        return NotImplemented
+    ndim1, ndim2 = x1._n_dims, x2._n_dims
+    contracted1, contracted2 = contracted_axes(axes, ndim1, ndim2)
+    if contracted1:
+        aligned1, aligned2 = align(
+            x1,
+            x2,
+            axes=tuple(zip(contracted1, contracted2, strict=True)),
+            check_only=not auto_align(),
+        )
+        x1, x2 = cast(ArrayT, aligned1), cast(ArrayT, aligned2)
+
+    kept1 = [axis for axis in range(ndim1) if axis not in contracted1]
+    kept2 = [axis for axis in range(ndim2) if axis not in contracted2]
+    names1 = {axis: f"__a{position}" for position, axis in enumerate(kept1)}
+    names2 = {axis: f"__b{position}" for position, axis in enumerate(kept2)}
+    contracted_names = [f"__k{position}" for position in range(len(contracted1))]
+    names1.update(zip(contracted1, contracted_names, strict=True))
+    names2.update(zip(contracted2, contracted_names, strict=True))
+
+    values1 = x1._values.drop("__placeholder") if ndim1 == 0 else x1._values
+    values2 = x2._values.drop("__placeholder") if ndim2 == 0 else x2._values
+    values1 = _renamed(values1, names1, ndim1) if ndim1 else values1
+    values2 = _renamed(values2, names2, ndim2) if ndim2 else values2
+    joined = (
+        values1.join(values2, on=contracted_names, how="inner")
+        if contracted_names
+        else values1.join(values2, how="cross")
+    )
+
+    dtype1 = numpy_dtype(x1._values.collect_schema()["value"])
+    dtype2 = numpy_dtype(x2._values.collect_schema()["value"])
+    product = nw.col("value") * nw.col("value_right")
+    keys = [names1[axis] for axis in kept1] + [names2[axis] for axis in kept2]
+    result_names = [f"__index{position}" for position in range(len(keys))]
+
+    def numpy_function(first: Any, second: Any) -> Any:
+        return np.tensordot(first, second, axes=1)
+
+    if contracted_names:
+        summed = cast_like_numpy(product.sum(), numpy_function, dtype1, dtype2)
+        values = (
+            joined.group_by(*keys).agg(summed.alias("value"))
+            if keys
+            else joined.select(summed.alias("value"))
+        )
+    else:
+        values = joined.select(
+            *keys,
+            cast_like_numpy(product, numpy_function, dtype1, dtype2).alias("value"),
+        )
+    values = values.select(
+        *[
+            nw.col(key).cast(INDEX_DTYPE).alias(name)
+            for key, name in zip(keys, result_names, strict=True)
+        ],
+        "value",
+    )
+    if not keys:
+        values = values.with_columns(nw.lit(0, INDEX_DTYPE).alias("__placeholder"))
+
+    # The sizes of the axes that stay are the sizes in the arrays they come from.
+    sources = [(x1._shape, axis) for axis in kept1] + [
+        (x2._shape, axis) for axis in kept2
+    ]
+    size_rows = [
+        frame.filter(nw.col("axis") == axis).select(
+            nw.lit(position, INDEX_DTYPE).alias("axis"), "size"
+        )
+        for position, (frame, axis) in enumerate(sources)
+    ]
+    shape = (
+        nw.concat(size_rows)
+        if size_rows
+        else x1._shape.filter(nw.col("axis") < 0).select("axis", "size")
+    )
+    labels = tuple(x1._indexed_labels[axis] for axis in kept1) + tuple(
+        x2._indexed_labels[axis] for axis in kept2
+    )
+    return x1._replace(
+        _indexed_labels=labels,
+        _values=values,
+        _shape=shape,
+        _n_dims=len(keys),
+        _checks=merge_checks(x1._checks, x2._checks),
+    )
+
+
+def vecdot[ArrayT: AnyLazyFrameLabeledArray](
+    x1: ArrayT, x2: ArrayT, /, *, axis: int = -1
+) -> ArrayT:
+    """The dot product of two lazy arrays along an axis.
+
+    The arrays are multiplied as in a binary operation, and the products are summed. The
+    sum has the data type of the products, as in the eager function."""
+    from polder.lazy.array import LazyFrameLabeledArray
+    from polder.lazy.reductions import sum_
+
+    if not (
+        isinstance(x1, LazyFrameLabeledArray) and isinstance(x2, LazyFrameLabeledArray)
+    ):
+        return NotImplemented
+    axis = normalize_axis(axis, x1._n_dims)
+    product = elementwise([x1, x2], lambda e: e[0] * e[1], np.multiply)
+    dtype = numpy_dtype(product._values.collect_schema()["value"])
+    return cast(ArrayT, sum_(product, axis=axis, dtype=dtype))
+
+
 def register_operations(array_class: type) -> None:
     """Register the functions for the lazy array class."""
     dispatch.register(
         operation_module.matmul, array_class, dispatch.function_form("matmul", matmul)
     )
+    dispatch.register(operation_module.tensordot, array_class, tensordot)
+    dispatch.register(operation_module.vecdot, array_class, vecdot)

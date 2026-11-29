@@ -94,10 +94,12 @@ def test_arrays_of_different_implementations_raise_a_type_error():
 
 def test_functions_without_a_lazy_implementation_name_the_class():
     lazy = _array(np.arange(4.0), implementation=LAZY)
-    with pytest.raises(NotImplementedError, match="atan2.*LazyFrameLabeledArray"):
-        pld.atan2(lazy, lazy)
-    with pytest.raises(NotImplementedError, match="where"):
-        pld.where(lazy > 1.0, lazy, lazy)
+    with pytest.raises(NotImplementedError, match="nextafter.*LazyFrameLabeledArray"):
+        pld.nextafter(lazy, lazy)
+    with pytest.raises(
+        NotImplementedError, match="map_elementwise.*LazyFrameLabeledArray"
+    ):
+        pld.map_elementwise(np.sin, lazy)
 
 
 def test_where_with_scalar_branches_and_with_labels_in_other_orders():

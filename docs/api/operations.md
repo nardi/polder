@@ -13,73 +13,71 @@ values, with the signature `f(arr) -> arr`. See
 replace the Python builtins. The `polder.operations` modules define them as `abs_` and
 `round_`.
 
-Every function below is supported on [eager arrays](../guide/eager-arrays.md). The ones
-marked in the *Lazy* column are also implemented for
-[lazy arrays](../guide/lazy-arrays.md). The others raise `NotImplementedError` on a lazy
-array until they are implemented.
-
-The *Lazy* column says "yes" where a lazy implementation exists today.
+Every function below is supported on [eager arrays](../guide/eager-arrays.md) and on
+[lazy arrays](../guide/lazy-arrays.md). The exceptions are `nextafter` and
+`map_elementwise`, which raise `NotImplementedError` on a lazy array. A lazy array has no
+array library that could evaluate them. The guide on lazy arrays lists more limits.
 
 ### Sign and magnitude
 
-| Function | Meaning | Lazy |
-| --- | --- | --- |
-| `pos(arr)` | Unary plus (`+arr`). | yes |
-| `neg(arr)` | Negation (`-arr`). | yes |
-| `abs(arr)` | Absolute value. | yes |
-| `sign(arr)` | Sign of each element. | no |
-| `signbit(arr)` | Whether the sign bit is set. | yes |
-| `reciprocal(arr)` | Elementwise `1 / arr`. | yes |
-| `square(arr)` | Elementwise `arr ** 2`. | yes |
-| `sqrt(arr)` | Square root. | yes |
+| Function | Meaning |
+| --- | --- |
+| `pos(arr)` | Unary plus (`+arr`). |
+| `neg(arr)` | Negation (`-arr`). |
+| `abs(arr)` | Absolute value. |
+| `sign(arr)` | Sign of each element. |
+| `signbit(arr)` | Whether the sign bit is set. |
+| `reciprocal(arr)` | Elementwise `1 / arr`. |
+| `square(arr)` | Elementwise `arr ** 2`. |
+| `sqrt(arr)` | Square root. |
 
 ### Rounding
 
-| Function | Meaning | Lazy |
-| --- | --- | --- |
-| `ceil(arr)` | Round up to the nearest integer. | yes |
-| `floor(arr)` | Round down to the nearest integer. | yes |
-| `round(arr)` | Round to the nearest integer. | yes |
-| `trunc(arr)` | Round toward zero. | no |
+| Function | Meaning |
+| --- | --- |
+| `ceil(arr)` | Round up to the nearest integer. |
+| `floor(arr)` | Round down to the nearest integer. |
+| `round(arr)` | Round to the nearest integer. |
+| `trunc(arr)` | Round toward zero. |
 
 ### Exponentials and logarithms
 
-| Function | Meaning | Lazy |
-| --- | --- | --- |
-| `exp(arr)` | Exponential. | yes |
-| `expm1(arr)` | `exp(arr) - 1`, accurate for small values. | yes |
-| `log(arr)` | Natural logarithm. | yes |
-| `log1p(arr)` | `log(1 + arr)`, accurate for small values. | no |
-| `log2(arr)` | Base-2 logarithm. | yes |
-| `log10(arr)` | Base-10 logarithm. | yes |
+| Function | Meaning |
+| --- | --- |
+| `exp(arr)` | Exponential. |
+| `expm1(arr)` | `exp(arr) - 1`, accurate for small values. |
+| `log(arr)` | Natural logarithm. |
+| `log1p(arr)` | `log(1 + arr)`, accurate for small values. |
+| `log2(arr)` | Base-2 logarithm. |
+| `log10(arr)` | Base-10 logarithm. |
 
 ### Trigonometric and hyperbolic
 
-| Function | Meaning | Lazy |
-| --- | --- | --- |
-| `sin(arr)`, `cos(arr)`, `tan(arr)` | Trigonometric functions. | `sin`, `cos` |
-| `asin(arr)`, `acos(arr)`, `atan(arr)` | Inverse trigonometric functions. | no |
-| `sinh(arr)`, `cosh(arr)`, `tanh(arr)` | Hyperbolic functions. | no |
-| `asinh(arr)`, `acosh(arr)`, `atanh(arr)` | Inverse hyperbolic functions. | no |
+| Function | Meaning |
+| --- | --- |
+| `sin(arr)`, `cos(arr)`, `tan(arr)` | Trigonometric functions. |
+| `asin(arr)`, `acos(arr)`, `atan(arr)` | Inverse trigonometric functions. |
+| `sinh(arr)`, `cosh(arr)`, `tanh(arr)` | Hyperbolic functions. |
+| `asinh(arr)`, `acosh(arr)`, `atanh(arr)` | Inverse hyperbolic functions. |
 
 ### Classification and complex numbers
 
-| Function | Meaning | Lazy |
-| --- | --- | --- |
-| `isfinite(arr)` | Whether each element is finite. | yes |
-| `isinf(arr)` | Whether each element is infinite. | no |
-| `isnan(arr)` | Whether each element is NaN. | yes |
-| `real(arr)` | Real part of a complex array. | no |
-| `imag(arr)` | Imaginary part of a complex array. | no |
-| `conj(arr)` | Complex conjugate. | no |
+| Function | Meaning |
+| --- | --- |
+| `isfinite(arr)` | Whether each element is finite. |
+| `isinf(arr)` | Whether each element is infinite. |
+| `isnan(arr)` | Whether each element is NaN. |
+| `real(arr)` | Real part of a complex array. |
+| `imag(arr)` | Imaginary part of a complex array. |
+| `conj(arr)` | Complex conjugate. |
 
 ### Bitwise and logical
 
-| Function | Meaning | Lazy |
-| --- | --- | --- |
-| `invert(arr)` | Bitwise inversion (`~arr`). | yes |
-| `bitwise_invert(arr)` | Bitwise inversion, named form. | yes |
-| `logical_not(arr)` | Logical NOT. | yes |
+| Function | Meaning |
+| --- | --- |
+| `invert(arr)` | Bitwise inversion (`~arr`). |
+| `bitwise_invert(arr)` | Bitwise inversion, named form. |
+| `logical_not(arr)` | Logical NOT. |
 
 ## Functions with more than one operand
 
@@ -91,22 +89,22 @@ A scalar is passed to the array library as it is, so it takes the data type of t
 The builtin `pow` has the name `pow_` in `polder.operations`, and the package exports it as
 `pld.pow`.
 
-| Function | Meaning | Operator | Lazy |
-| --- | --- | --- | --- |
-| `add(x1, x2)` | Sum. | `+` | yes |
-| `subtract(x1, x2)` | Difference. | `-` | yes |
-| `multiply(x1, x2)` | Product. | `*` | yes |
-| `divide(x1, x2)` | True division. | `/` | yes |
-| `floor_divide(x1, x2)` | Division rounded down. | `//` | yes |
-| `remainder(x1, x2)` | Remainder of the floor division. | `%` | yes |
-| `pow(x1, x2)` | Power. | `**` | yes |
-| `bitwise_and(x1, x2)`, `bitwise_or(x1, x2)`, `bitwise_xor(x1, x2)` | Bitwise operations. | `&`, `\|`, `^` | no |
-| `bitwise_left_shift(x1, x2)`, `bitwise_right_shift(x1, x2)` | Shifts. | `<<`, `>>` | no |
-| `less(x1, x2)`, `less_equal(x1, x2)`, `greater(x1, x2)`, `greater_equal(x1, x2)` | Comparisons. | `<`, `<=`, `>`, `>=` | yes |
-| `equal(x1, x2)`, `not_equal(x1, x2)` | Equality. | `==`, `!=` | yes |
-| `atan2`, `hypot`, `copysign`, `logaddexp`, `nextafter` | Floating point functions. | none | no |
-| `maximum`, `minimum` | Larger and smaller entry. | none | no |
-| `logical_and`, `logical_or`, `logical_xor` | Logical operations. | none | no |
+| Function | Meaning | Operator |
+| --- | --- | --- |
+| `add(x1, x2)` | Sum. | `+` |
+| `subtract(x1, x2)` | Difference. | `-` |
+| `multiply(x1, x2)` | Product. | `*` |
+| `divide(x1, x2)` | True division. | `/` |
+| `floor_divide(x1, x2)` | Division rounded down. | `//` |
+| `remainder(x1, x2)` | Remainder of the floor division. | `%` |
+| `pow(x1, x2)` | Power. | `**` |
+| `bitwise_and(x1, x2)`, `bitwise_or(x1, x2)`, `bitwise_xor(x1, x2)` | Bitwise operations. | `&`, `\|`, `^` |
+| `bitwise_left_shift(x1, x2)`, `bitwise_right_shift(x1, x2)` | Shifts. | `<<`, `>>` |
+| `less(x1, x2)`, `less_equal(x1, x2)`, `greater(x1, x2)`, `greater_equal(x1, x2)` | Comparisons. | `<`, `<=`, `>`, `>=` |
+| `equal(x1, x2)`, `not_equal(x1, x2)` | Equality. | `==`, `!=` |
+| `atan2`, `hypot`, `copysign`, `logaddexp`, `nextafter` | Floating point functions. | none |
+| `maximum`, `minimum` | Larger and smaller entry. | none |
+| `logical_and`, `logical_or`, `logical_xor` | Logical operations. | none |
 
 The function `where(condition, x1, x2)` chooses entries from two arrays, and
 `clip(x, min, max)` limits the entries to a range. They align all their array operands.
@@ -233,7 +231,7 @@ To difference one label column only, use `pivot` to move the other columns to an
 first. The rows of the result labels can repeat, for example on a regular grid. Two results
 with equal label frames still combine, but a join of a repeated row raises
 `DuplicateLabelError`. The arguments `prepend` and `append` of the array API are not
-supported. Use `concat` before the call. The lazy implementation does not support `diff` yet.
+supported. Use `concat` before the call.
 
 ## Products
 
@@ -316,8 +314,7 @@ assert per_city.labels(0)["city"].to_list() == ["Amsterdam", "Utrecht"]
 NumPy and JAX arrays use a scatter of their library for the groups. Other array libraries use
 a padded form that has one row for each group and one column for each member. It raises a
 `ValueError` when the groups are so uneven that the padded form needs more than 8 times as
-many cells as the array has entries. `argmin` and `argmax` do not accept `over`. The lazy
-implementation does not support reductions yet.
+many cells as the array has entries. `argmin` and `argmax` do not accept `over`.
 
 ## Alignment
 
@@ -330,7 +327,7 @@ The `align` function reorders arrays so that their labels match. See
 
 These functions keep the labels and change the values. See
 [Shape, type and device](../guide/eager-arrays.md#shape-type-and-device) for an
-introduction. The lazy implementation does not support them yet.
+introduction.
 
 ::: polder.operations.data_types.astype
 

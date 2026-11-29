@@ -12,8 +12,13 @@ from typing import Any, Self, cast, overload
 import narwhals as nw
 import numpy as np
 
+import polder.lazy.axes as axes
 import polder.lazy.binary as binary
+import polder.lazy.combine as combine
+import polder.lazy.data_types as data_types
+import polder.lazy.difference as difference
 import polder.lazy.products as products
+import polder.lazy.reductions as reductions
 import polder.lazy.unary as unary
 import polder.operations.align as operation_align
 from polder.config import use_eager_evaluation_for_lazy_arrays
@@ -39,10 +44,10 @@ def _create_index_df(shape: Sequence[int], frame_ns: ModuleType):
         # A frame without columns has no rows, so a placeholder column gives the one row.
         return nw.from_dict({"__placeholder": [0]}, backend=frame_ns)
     indices = np.indices(shape, dtype=np.int64).reshape((n_dims), -1).T
-    return nw.from_numpy(
-        indices,
-        schema=[f"__index{i}" for i in range(n_dims)],
-        backend=frame_ns,
+    # The columns are passed one at a time. A square matrix has no clear orientation for
+    # `from_numpy`, which happens when the number of entries equals the number of axes.
+    return nw.from_dict(
+        {f"__index{i}": indices[:, i] for i in range(n_dims)}, backend=frame_ns
     )
 
 
@@ -63,13 +68,12 @@ def _shape_from_frame(shape: nw.DataFrame[Any], n_dims: int) -> tuple[int, ...]:
 def _shape_frame(shape: Sequence[int], frame_ns: ModuleType):
     """Create the shape frame, with one row for each axis."""
     n_dims = len(shape)
-    data = (
-        np.stack([np.arange(n_dims), np.array(shape)], axis=1)
-        if n_dims
-        else np.empty((0, 2), dtype=np.int64)
-    )
-    return nw.from_numpy(
-        data.astype(np.int64), schema=["axis", "size"], backend=frame_ns
+    return nw.from_dict(
+        {
+            "axis": np.arange(n_dims, dtype=np.int64),
+            "size": np.array(shape, dtype=np.int64),
+        },
+        backend=frame_ns,
     )
 
 
@@ -584,8 +588,13 @@ type AnyLazyFrameLabeledArray = LazyFrameLabeledArray[Any, Any]
 
 # Register the operations that dispatch on the array class.
 unary.register_operations(LazyFrameLabeledArray)
+axes.register_operations(LazyFrameLabeledArray)
+combine.register_operations(LazyFrameLabeledArray)
+difference.register_operations(LazyFrameLabeledArray)
 binary.register_operations(LazyFrameLabeledArray)
 products.register_operations(LazyFrameLabeledArray)
+reductions.register_operations(LazyFrameLabeledArray)
+data_types.register_operations(LazyFrameLabeledArray)
 operation_align.register(LazyFrameLabeledArray, align)
 
 

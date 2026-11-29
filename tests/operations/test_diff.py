@@ -178,14 +178,6 @@ def test_diff_under_jit():
     assert _column(result, "t") == [1, 2, 3]
 
 
-def test_lazy_arrays_have_no_diff_yet():
-    lazy = pld.from_values_and_labels(
-        np.ones(3), [pl.DataFrame({"t": [0, 1, 2]})], implementation=pld.LAZY
-    )
-    with pytest.raises(NotImplementedError, match="LazyFrameLabeledArray"):
-        pld.diff(lazy)
-
-
 @given(st.permutations(range(6)))
 @settings(max_examples=40, deadline=None)
 def test_diff_of_any_stored_order_equals_diff_of_the_sorted_array(order):

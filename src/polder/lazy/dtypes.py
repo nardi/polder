@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import warnings
 from typing import Any
 
 import narwhals as nw
@@ -51,16 +52,19 @@ def narwhals_dtype(dtype: Any) -> Any:
 def result_dtype(function: Any, *operands: Any) -> np.dtype[Any]:
     """Return the NumPy data type that a NumPy function gives for operands.
 
-    An operand is a NumPy data type or a Python scalar. The function runs on arrays without
-    entries, so it only decides the data type. The data type follows the promotion rules of
-    NumPy, in which a Python scalar takes the data type of the array. The lazy
-    implementation casts its values to this type, because the eager implementation returns
-    it."""
+    An operand is a NumPy data type or a Python scalar. The function runs on arrays with
+    one entry, because some functions such as `min` need an entry. It only decides the
+    data type. The data type follows the promotion rules of NumPy, in which a Python
+    scalar takes the data type of the array. The lazy implementation casts its values to
+    this type, because the eager implementation returns it."""
     prepared = [
-        np.empty(0, dtype=operand) if isinstance(operand, np.dtype) else operand
+        np.zeros(1, dtype=operand) if isinstance(operand, np.dtype) else operand
         for operand in operands
     ]
-    return np.asarray(function(*prepared)).dtype
+    # A function such as `std` with a correction warns for an array with one entry.
+    with warnings.catch_warnings(), np.errstate(all="ignore"):
+        warnings.simplefilter("ignore")
+        return np.asarray(function(*prepared)).dtype
 
 
 def cast_like_numpy(expression: nw.Expr, function: Any, *operands: Any) -> nw.Expr:

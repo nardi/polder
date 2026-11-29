@@ -149,15 +149,3 @@ def test_matmul_of_unsupported_operands_raises_a_type_error():
         pld.matmul(array, cast(Any, np.ones((2, 2))))
     with pytest.raises(TypeError):
         array @ np.ones((2, 2))
-
-
-def test_lazy_arrays_have_no_tensordot_and_vecdot_yet():
-    lazy = pld.from_values_and_labels(
-        np.ones((2, 2)), [_frame("a", 2), _frame("b", 2)], implementation=pld.LAZY
-    )
-    for call in (
-        lambda: pld.tensordot(lazy, lazy, axes=1),
-        lambda: pld.vecdot(lazy, lazy),
-    ):
-        with pytest.raises(NotImplementedError, match="LazyFrameLabeledArray"):
-            call()

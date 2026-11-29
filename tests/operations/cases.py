@@ -50,6 +50,9 @@ class Case:
     inputs, instead of the names in `result_axes`."""
     lazy: bool = False
     """Whether the lazy implementation supports the function."""
+    lazy_function: Callable[..., Any] | None = None
+    """The function to call on lazy arrays, when it differs from `function`. A lazy array
+    has no array namespace."""
     jit: bool = True
     """Whether the function works on JAX arrays under `jax.jit`."""
     check_values: bool = True
@@ -190,27 +193,27 @@ _BINARY_FUNCTIONS: dict[str, tuple[str, bool]] = {
     "floor_divide": ("positive", True),
     "remainder": ("positive", True),
     "pow": ("positive", True),
-    "bitwise_and": ("integer", False),
-    "bitwise_or": ("integer", False),
-    "bitwise_xor": ("integer", False),
-    "bitwise_left_shift": ("shift", False),
-    "bitwise_right_shift": ("shift", False),
+    "bitwise_and": ("integer", True),
+    "bitwise_or": ("integer", True),
+    "bitwise_xor": ("integer", True),
+    "bitwise_left_shift": ("shift", True),
+    "bitwise_right_shift": ("shift", True),
     "less": ("positive", True),
     "less_equal": ("positive", True),
     "greater": ("positive", True),
     "greater_equal": ("positive", True),
     "equal": ("positive", True),
     "not_equal": ("positive", True),
-    "atan2": ("any", False),
-    "hypot": ("any", False),
-    "copysign": ("any", False),
-    "logaddexp": ("small", False),
-    "maximum": ("any", False),
-    "minimum": ("any", False),
+    "atan2": ("any", True),
+    "hypot": ("any", True),
+    "copysign": ("any", True),
+    "logaddexp": ("small", True),
+    "maximum": ("any", True),
+    "minimum": ("any", True),
     "nextafter": ("any", False),
-    "logical_and": ("bool", False),
-    "logical_or": ("bool", False),
-    "logical_xor": ("bool", False),
+    "logical_and": ("bool", True),
+    "logical_or": ("bool", True),
+    "logical_xor": ("bool", True),
 }
 
 
@@ -236,6 +239,7 @@ def _function_cases() -> list[Case]:
             arity=3,
             domains=("bool", "positive", "positive"),
             shapes=((4, 3), (4, 3), (4, 3)),
+            lazy=True,
         ),
         Case(
             name="clip",
@@ -244,6 +248,7 @@ def _function_cases() -> list[Case]:
             arity=3,
             domains=("any", "low", "high"),
             shapes=((4, 3), (4, 3), (4, 3)),
+            lazy=True,
         ),
         Case(
             name="map_elementwise",
@@ -308,6 +313,7 @@ def _reduction_cases() -> list[Case]:
                     shapes=((2, 3, 4),),
                     axes=(("a", "b", "c"),),
                     result_axes=kept,
+                    lazy=True,
                 )
             )
     return cases
@@ -341,6 +347,7 @@ def _position_and_cumulative_cases() -> list[Case]:
                     shapes=((2, 3, 4),),
                     axes=(("a", "b", "c"),),
                     result_axes=kept,
+                    lazy=True,
                 )
             )
     for name, reference, domain in (
@@ -362,6 +369,7 @@ def _position_and_cumulative_cases() -> list[Case]:
                     shapes=((2, 3, 4),),
                     axes=(("a", "b", "c"),),
                     result_axes=("a", "b", "c"),
+                    lazy=True,
                 )
             )
     return cases
@@ -377,6 +385,7 @@ def _axis_cases() -> list[Case]:
     return [
         Case(
             name="permute_dims",
+            lazy=True,
             function=lambda x: pld.permute_dims(x, (2, 0, 1)),
             reference=lambda v: np.transpose(v, (2, 0, 1)),
             shapes=((2, 3, 4),),
@@ -385,6 +394,7 @@ def _axis_cases() -> list[Case]:
         ),
         Case(
             name="moveaxis",
+            lazy=True,
             function=lambda x: pld.moveaxis(x, 0, -1),
             reference=lambda v: np.moveaxis(v, 0, -1),
             shapes=((2, 3, 4),),
@@ -393,6 +403,7 @@ def _axis_cases() -> list[Case]:
         ),
         Case(
             name="matrix_transpose",
+            lazy=True,
             function=pld.matrix_transpose,
             reference=lambda v: np.swapaxes(v, -1, -2),
             shapes=((2, 3, 4),),
@@ -401,6 +412,7 @@ def _axis_cases() -> list[Case]:
         ),
         Case(
             name="expand_dims",
+            lazy=True,
             function=lambda x: pld.expand_dims(x, axis=1),
             reference=lambda v: np.expand_dims(v, 1),
             axes=(("a", "b"),),
@@ -408,6 +420,7 @@ def _axis_cases() -> list[Case]:
         ),
         Case(
             name="squeeze",
+            lazy=True,
             function=lambda x: pld.squeeze(x, axis=1),
             reference=lambda v: np.squeeze(v, axis=1),
             shapes=((2, 1, 3),),
@@ -416,6 +429,7 @@ def _axis_cases() -> list[Case]:
         ),
         Case(
             name="flip",
+            lazy=True,
             function=lambda x: pld.flip(x, axis=1),
             reference=lambda v: np.flip(v, axis=1),
             shapes=((2, 3, 4),),
@@ -428,6 +442,7 @@ def _axis_cases() -> list[Case]:
         ),
         Case(
             name="roll",
+            lazy=True,
             function=lambda x: pld.roll(x, (1, -1), axis=(0, 2)),
             reference=lambda v: np.roll(v, (1, -1), axis=(0, 2)),
             shapes=((2, 3, 4),),
@@ -440,6 +455,7 @@ def _axis_cases() -> list[Case]:
         ),
         Case(
             name="take",
+            lazy=True,
             function=lambda x: pld.take(x, np.array([2, 0]), axis=1),
             reference=lambda v: np.take(v, [2, 0], axis=1),
             shapes=((2, 3, 4),),
@@ -452,6 +468,7 @@ def _axis_cases() -> list[Case]:
         ),
         Case(
             name="sort_by_labels",
+            lazy=True,
             function=lambda x: pld.sort_by_labels(x, 1, "b_id", descending=True),
             reference=lambda v: np.flip(v, axis=1),
             shapes=((2, 3, 4),),
@@ -464,6 +481,7 @@ def _axis_cases() -> list[Case]:
         ),
         Case(
             name="concat",
+            lazy=True,
             function=lambda x, y: pld.concat([x, y], axis=0),
             reference=lambda x, y: np.concatenate([x, y], axis=0),
             arity=2,
@@ -485,6 +503,7 @@ def _axis_cases() -> list[Case]:
         ),
         Case(
             name="stack",
+            lazy=True,
             function=lambda x, y: pld.stack(
                 [x, y], labels=make_axis_labels("k", 2), axis=1
             ),
@@ -506,6 +525,7 @@ def _product_cases() -> list[Case]:
     return [
         Case(
             name="tensordot_last_axes",
+            lazy=True,
             covers="tensordot",
             function=lambda x, y: pld.tensordot(x, y, axes=2),
             reference=lambda x, y: np.tensordot(x, y, axes=2),
@@ -517,6 +537,7 @@ def _product_cases() -> list[Case]:
         ),
         Case(
             name="tensordot_pairs",
+            lazy=True,
             covers="tensordot",
             function=lambda x, y: pld.tensordot(x, y, axes=((0,), (1,))),
             reference=lambda x, y: np.tensordot(x, y, axes=((0,), (1,))),
@@ -528,6 +549,7 @@ def _product_cases() -> list[Case]:
         ),
         Case(
             name="tensordot_outer_product",
+            lazy=True,
             covers="tensordot",
             function=lambda x, y: pld.tensordot(x, y, axes=0),
             reference=lambda x, y: np.tensordot(x, y, axes=0),
@@ -539,6 +561,7 @@ def _product_cases() -> list[Case]:
         ),
         Case(
             name="vecdot_last_axis",
+            lazy=True,
             covers="vecdot",
             function=pld.vecdot,
             reference=np.vecdot,
@@ -550,6 +573,7 @@ def _product_cases() -> list[Case]:
         ),
         Case(
             name="vecdot_first_axis",
+            lazy=True,
             covers="vecdot",
             function=lambda x, y: pld.vecdot(x, y, axis=0),
             reference=lambda x, y: np.vecdot(x, y, axis=0),  # ty: ignore[no-matching-overload]
@@ -574,6 +598,7 @@ def _diff_cases() -> list[Case]:
     return [
         Case(
             name="diff_one_column",
+            lazy=True,
             covers="diff",
             function=lambda x: pld.diff(x, axis=0),
             reference=lambda v: np.diff(v, axis=0),
@@ -586,6 +611,7 @@ def _diff_cases() -> list[Case]:
         ),
         Case(
             name="diff_second_order",
+            lazy=True,
             covers="diff",
             function=lambda x: pld.diff(x, axis=0, n=2),
             reference=lambda v: np.diff(v, axis=0, n=2),
@@ -598,6 +624,7 @@ def _diff_cases() -> list[Case]:
         ),
         Case(
             name="diff_two_columns",
+            lazy=True,
             covers="diff",
             function=lambda x: pld.diff(x, axis=0),
             reference=lambda v: np.diff(v, axis=0),
@@ -620,33 +647,40 @@ def _accessor_cases() -> list[Case]:
         Case(
             name="astype",
             function=lambda a: pld.astype(a, a.array_namespace.float32),
+            lazy_function=lambda a: pld.astype(a, np.float32),
             reference=lambda x: x.astype(np.float32),
+            lazy=True,
         ),
         Case(
             name="zeros_like",
             function=pld.zeros_like,
             reference=np.zeros_like,
+            lazy=True,
         ),
         Case(
             name="ones_like",
             function=pld.ones_like,
             reference=np.ones_like,
+            lazy=True,
         ),
         Case(
             name="full_like",
             function=lambda a: pld.full_like(a, 2.5),
             reference=lambda x: np.full_like(x, 2.5),
+            lazy=True,
         ),
         Case(
             name="empty_like",
             function=pld.empty_like,
             reference=np.empty_like,
             check_values=False,
+            lazy=True,
         ),
         Case(
             name="to_device",
             function=lambda a: pld.to_device(a, a.device),
             reference=lambda x: x,
+            lazy=True,
         ),
         Case(
             name="T",

@@ -13,11 +13,14 @@ def column(name: str) -> Expression:
 
 
 def with_column(relation: Any, name: str, expression: Expression) -> Any:
-    """Replace a column of a DuckDB relation by an expression."""
-    return relation.select(*[
+    """Replace a column of a DuckDB relation by an expression, or add the column."""
+    columns = [
         expression.alias(name) if existing == name else ColumnExpression(existing)
         for existing in relation.columns
-    ])
+    ]
+    if name not in relation.columns:
+        columns.append(expression.alias(name))
+    return relation.select(*columns)
 
 
 def _function(name: str):
@@ -69,3 +72,19 @@ def expm1(expression: Expression) -> Expression:
         .when(FunctionExpression("isinf", u), u)
         .otherwise((u - one) * expression / FunctionExpression("ln", u))
     )
+
+
+def atan2(y: Expression, x: Expression) -> Expression:
+    return FunctionExpression("atan2", y, x)
+
+
+def aggregate(
+    relation: Any, keys: list[str], expression: Expression, output: str
+) -> Any:
+    """Aggregate a DuckDB relation for each group of `keys`."""
+    expressions = [ColumnExpression(key) for key in keys] + [expression.alias(output)]
+    return relation.aggregate(expressions, ", ".join(f'"{key}"' for key in keys))
+
+
+def prod(expression: Expression) -> Expression:
+    return FunctionExpression("product", expression)
