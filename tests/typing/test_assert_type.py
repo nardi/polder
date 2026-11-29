@@ -137,3 +137,8 @@ def test_axis_and_combining_functions():
     assert_type(pld.stack([array, array], labels=LABELS), expected)
     assert_type(pld.unstack(array), tuple[expected, ...])
     assert_type(pld.broadcast_arrays(array, array), tuple[expected, ...])
+
+
+def test_diff_keeps_the_array_type():
+    array = pld.from_values_and_labels(NUMPY_VALUES, [LABELS])
+    assert_type(pld.diff(array, n=2), EagerFrameLabeledArray[PolarsLabels, NumpyArray])

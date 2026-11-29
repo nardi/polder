@@ -51,6 +51,7 @@ from polder.operations.combine import concat, stack, unstack
 from polder.operations.conversion import convert
 from polder.operations.creation import from_frame, from_values_and_labels
 from polder.operations.data_types import astype, to_device
+from polder.operations.difference import diff
 from polder.operations.like import empty_like, full_like, ones_like, zeros_like
 from polder.operations.reductions import all_ as all
 from polder.operations.reductions import any_ as any
@@ -184,6 +185,7 @@ __all__ = [
     "concat",
     "stack",
     "unstack",
+    "diff",
     # Reductions
     "prod",
     "mean",

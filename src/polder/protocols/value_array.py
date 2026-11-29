@@ -163,6 +163,8 @@ class ValueNamespace[ArrayT: ValueArray](Protocol):
         self, x: ArrayT, /, *, axis: int | tuple[int, ...] | None = None
     ) -> ArrayT: ...
 
+    def diff(self, x: ArrayT, /, *, axis: int = -1, n: int = 1) -> ArrayT: ...
+
     def moveaxis(
         self,
         x: ArrayT,

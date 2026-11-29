@@ -500,6 +500,58 @@ def _axis_cases() -> list[Case]:
     ]
 
 
+def _diff_cases() -> list[Case]:
+    """`diff` needs label columns that have a difference, so the axis that is differenced
+    has integer columns only."""
+    ids = np.array([0, 1, 3, 7])
+
+    def labels_with(frame: pl.DataFrame):
+        return lambda i: [frame, make_axis_labels("b", 3)]
+
+    two_columns = pl.DataFrame({"x": [0, 0, 1, 1], "y": [0, 1, 0, 1]})
+    return [
+        Case(
+            name="diff_one_column",
+            covers="diff",
+            function=lambda x: pld.diff(x, axis=0),
+            reference=lambda v: np.diff(v, axis=0),
+            shapes=((4, 3),),
+            build_labels=labels_with(pl.DataFrame({"a_id": ids})),
+            expected_labels=lambda inputs: [
+                pl.DataFrame({"a_id": np.diff(ids)}),
+                inputs[0][1],
+            ],
+        ),
+        Case(
+            name="diff_second_order",
+            covers="diff",
+            function=lambda x: pld.diff(x, axis=0, n=2),
+            reference=lambda v: np.diff(v, axis=0, n=2),
+            shapes=((4, 3),),
+            build_labels=labels_with(pl.DataFrame({"a_id": ids})),
+            expected_labels=lambda inputs: [
+                pl.DataFrame({"a_id": np.diff(ids, n=2)}),
+                inputs[0][1],
+            ],
+        ),
+        Case(
+            name="diff_two_columns",
+            covers="diff",
+            function=lambda x: pld.diff(x, axis=0),
+            reference=lambda v: np.diff(v, axis=0),
+            shapes=((4, 3),),
+            build_labels=labels_with(two_columns),
+            expected_labels=lambda inputs: [
+                pl.DataFrame({
+                    "x": np.diff(two_columns["x"].to_numpy()),
+                    "y": np.diff(two_columns["y"].to_numpy()),
+                }),
+                inputs[0][1],
+            ],
+        ),
+    ]
+
+
 def _accessor_cases() -> list[Case]:
     """The functions of stage 2, which create an array from one array."""
     return [
@@ -558,6 +610,7 @@ CASES: list[Case] = (
     + _function_cases()
     + _accessor_cases()
     + _axis_cases()
+    + _diff_cases()
     + _reduction_cases()
     + _position_and_cumulative_cases()
 )
