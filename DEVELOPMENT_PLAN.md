@@ -42,17 +42,18 @@ Each stage has its own branch. The branches are stacked, so the base of each pul
 request is the branch of the previous stage. A stage is complete when its tests pass,
 `ty check --error-on-warning` reports no diagnostics and its pull request is open.
 
-| Stage | Branch                             | Base                               | Pull request                                 | Status   |
-| ----- | ---------------------------------- | ---------------------------------- | -------------------------------------------- | -------- |
-| 0     | `cleanup-python-312-typing`        | `add-development-plan`             | [#1](https://github.com/nardi/polder/pull/1) | Complete |
-| 1     | `fix-defects-backend-independence` | `cleanup-python-312-typing`        | [#2](https://github.com/nardi/polder/pull/2) | Complete |
-| 2     | `add-accessors-and-conversions`    | `fix-defects-backend-independence` | [#3](https://github.com/nardi/polder/pull/3) | Complete |
-| 3     | `add-elementwise-functions`        | `add-accessors-and-conversions`    | [#4](https://github.com/nardi/polder/pull/4) | Complete |
-| 4     | `add-reductions`                   | `add-elementwise-functions`        | [#5](https://github.com/nardi/polder/pull/5) | Complete |
-| 5     | `add-axis-manipulation`            | `add-reductions`                   | [#6](https://github.com/nardi/polder/pull/6) | Complete |
-| 6     | `add-diff-function`                | `add-axis-manipulation`            | [#7](https://github.com/nardi/polder/pull/7) | Complete |
-| 7     | `add-linear-algebra`               | `add-diff-function`                | [#8](https://github.com/nardi/polder/pull/8) | Complete |
-| 8     | `fix-lazy-internal-structure`      | `add-linear-algebra`               | [#9](https://github.com/nardi/polder/pull/9) | Complete |
+| Stage | Branch                             | Base                               | Pull request                                   | Status   |
+| ----- | ---------------------------------- | ---------------------------------- | ---------------------------------------------- | -------- |
+| 0     | `cleanup-python-312-typing`        | `add-development-plan`             | [#1](https://github.com/nardi/polder/pull/1)   | Complete |
+| 1     | `fix-defects-backend-independence` | `cleanup-python-312-typing`        | [#2](https://github.com/nardi/polder/pull/2)   | Complete |
+| 2     | `add-accessors-and-conversions`    | `fix-defects-backend-independence` | [#3](https://github.com/nardi/polder/pull/3)   | Complete |
+| 3     | `add-elementwise-functions`        | `add-accessors-and-conversions`    | [#4](https://github.com/nardi/polder/pull/4)   | Complete |
+| 4     | `add-reductions`                   | `add-elementwise-functions`        | [#5](https://github.com/nardi/polder/pull/5)   | Complete |
+| 5     | `add-axis-manipulation`            | `add-reductions`                   | [#6](https://github.com/nardi/polder/pull/6)   | Complete |
+| 6     | `add-diff-function`                | `add-axis-manipulation`            | [#7](https://github.com/nardi/polder/pull/7)   | Complete |
+| 7     | `add-linear-algebra`               | `add-diff-function`                | [#8](https://github.com/nardi/polder/pull/8)   | Complete |
+| 8     | `fix-lazy-internal-structure`      | `add-linear-algebra`               | [#9](https://github.com/nardi/polder/pull/9)   | Complete |
+| 9     | `add-lazy-protocol-parity`         | `fix-lazy-internal-structure`      | [#10](https://github.com/nardi/polder/pull/10) | Complete |
 
 ### Stage 0
 
@@ -304,6 +305,44 @@ six places.
 The functions that create frames inside operations, such as `pivot` and `unpivot`, still
 use `frame_ns` and `_match_frame_kind`. They work with PyArrow and with DuckDB in the
 tests, so no change is needed until a test fails.
+
+### Stage 9
+
+The lazy implementation has `__getitem__`, `equals`, `@` and `pld.matmul`, and all unary
+functions for real values. `tests/operations/test_indexing.py` runs on both
+implementations, and `tests/lazy/test_protocol.py` has the lazy tests. The case table
+marks the new unary functions and the `matmul` cases as lazy. The suite has 2560 passing
+and 73 skipped tests.
+
+The implementation differs from the text of [Stage 9](#stage-9-protocol-parity) in six
+places.
+
+1. A new kind of check, `index`, raises `IndexError`. It covers an integer or an integer
+   array outside of the axis, and a boolean array of the wrong length. A mapping that
+   removes the axis uses the kind `value`. A slice with a non-negative start and stop
+   and a positive step needs no size. Other slices use a count over the label frame. A
+   negative integer or a negative position in an array uses a cross join with the
+   one-row size of the axis.
+2. `equals` matches label rows by their position in `__index`, because the join of
+   Narwhals 2.18.1 has no option to match nulls. A null label is therefore equal to a
+   null label, as in the eager method. The result of `equals` is a check of the kind
+   `equality`, which is evaluated together with the checks of both arrays. A failed
+   check of another kind raises its error.
+3. `sign`, `trunc` and `isinf` are derived expressions, and not native ones. `sign`
+   tests for NaN first, because Polars orders a NaN above all numbers. `conj` and `real`
+   return the values, and `imag` returns zeros, because lazy arrays have no complex
+   values.
+4. `polder/lazy/native/` has `polars.py` and `duckdb.py` with the inverse trigonometric
+   functions, the hyperbolic functions, `tan`, `log1p` and `expm1`. Both modules compute
+   `log1p` and `expm1` with the form `ln(u) * x / (u - 1)`, which is accurate for small
+   values. A backend without a module uses the derived form for `log1p` and `expm1`, and
+   raises `NotImplementedError` for the other functions. DuckDB raises its own error for
+   `tan` of an infinite value, and the test records this.
+5. `matmul` uses `getitem` to add and remove the axis of a vector. `tensordot` and
+   `vecdot` are still missing, and they belong to stage 10. `atan2`, `hypot`, `copysign`
+   and `prod` also belong to stage 10.
+6. `expand_ellipsis` is now public in `polder/eager/indexing.py`, and both
+   implementations use it.
 
 ## Goals from the README
 
