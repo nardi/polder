@@ -366,11 +366,11 @@ its own function in its own subpackage. This was tested with `EagerFrameLabeledA
 ```python
 # polder/operations/reductions.py
 @singledispatch
-def sum(array: FrameLabeledArray, /, *, axis: AxisArgument = None, keepdims: bool = False):
+def sum_(array: FrameLabeledArray, /, *, axis: AxisArgument = None, keepdims: bool = False):
     raise NotImplementedError(f"`sum` is not implemented for {type(array).__name__}.")
 
 # polder/eager/reductions.py
-@operations.sum.register
+@operations.sum_.register
 def _(array: EagerFrameLabeledArray, /, *, axis=None, keepdims=False): ...
 ```
 
@@ -385,12 +385,14 @@ implementation subpackages import `polder.operations`.
 
 ### Function names
 
-The functions have the names of the array API, without a trailing underscore. This
-includes `sum`, `min`, `max`, `all`, `any`, `pow`, `abs` and `round`, which are also
-Python builtins. A user who writes `from polder import *` shadows the builtins, so the
-documentation uses `import polder as pld` and `pld.sum`. The aliases `abs_` and `round_`
-stay for existing code. A module of the package that needs a builtin imports it from
-`builtins`.
+An operation in `polder.operations` has a trailing underscore when its array API name is
+also a Python builtin. The names are `abs_`, `round_`, `sum_`, `min_`, `max_`, `all_`,
+`any_` and `pow_`. The definition has no alias, and no module of the package shadows a
+builtin. The module `polder/__init__.py` exports the plain names, as in
+`from polder.operations import sum_ as sum`. A user then writes `pld.sum` after
+`import polder as pld`. A user who writes `from polder import *` shadows the builtins,
+so the documentation does not recommend it. The root package no longer exports `abs_`
+and `round_`, and the change has no deprecation warning.
 
 ### Axis arguments
 
@@ -455,27 +457,50 @@ from the labels of the input, so the shape is static under `jax.jit`. The label 
 the result are unique by construction. `argmin` and `argmax` do not accept `over`,
 because a position in a group has no meaning for the label rows of the result.
 
-The eager implementation builds a matrix of positions from the label frame, with one row
-for each group and one column for each member. It gathers the values with `take`, and it
-replaces the missing members of a short group with the identity value of the reduction.
-It then reduces along the member axis. A prototype returned the same values as the
-Polars `group_by` for `sum`, `prod`, `min`, `max` and `mean`. It used NumPy values, JAX
-values and `jax.jit`. For 1 000 000 entries in 1 000 groups of equal size, the reduction
-took 9.7 ms and the Polars `group_by` took 14.1 ms. The computation of the positions
-with `np.argsort` took 145 ms, so the positions must come from the DataFrame backend.
-`all`, `any`, `count_nonzero`, `std` and `var` use the same form with another identity
-value or with the mean first.
+The eager implementation computes a group code for each entry along the axis, with one
+code for each unique combination of the remaining columns. The codes come from the
+DataFrame backend, with the method of [P2](#p2-pivot-with-codes-and-a-scatter). A
+scatter then combines the entries of each group. The array API has no scatter that
+accumulates, so `scatter_reduce` in `polder/eager/value_array.py` selects the operation
+by the namespace of the values.
 
-The matrix has one cell for each member and group, padded to the largest group. For
-groups of equal size, this is the number of entries. For one group of 1 000 000 entries
-and 999 groups of one entry, it is about 999 000 000 cells. The function raises
-`ValueError` when the matrix exceeds a factor times the number of entries, see
-[open question 2](#open-questions). The lazy implementation has no such limit, because
-it uses `group_by`.
+| Namespace | `sum`, `prod`, `min` and `max`                                  |
+| --------- | --------------------------------------------------------------- |
+| NumPy     | `np.add.at`, `np.multiply.at`, `np.minimum.at`, `np.maximum.at` |
+| JAX       | `x.at[codes].add`, `.multiply`, `.min` and `.max`               |
+| Other     | A padded dense reduction, which uses only array API functions   |
 
-A scatter add with `xpx.at(...).add` was rejected. For the codes `[0, 1, 0, 2, 1]` and
-the values `[1, 2, 3, 4, 5]`, NumPy returned `[3, 5, 4]` where the sums are `[4, 7, 4]`.
-JAX returned the correct sums. A repeated index is the normal case for a group.
+`mean` is the sum divided by the group sizes. `std` and `var` use the mean and a second
+scatter. `all`, `any` and `count_nonzero` use the same scatters on integer values.
+
+For 1 000 000 entries in 1 000 groups, `sum` took 1.7 ms with `np.add.at` and 10.4 ms
+with the padded form. With JAX on CPU, the scatter took 1.8 ms and the padded form took
+3.7 ms. With 10 groups, the JAX scatter took 2.1 ms and the padded form took 1.7 ms.
+`np.minimum.at` took 2.1 ms and `np.maximum.at` took 2.3 ms. With 1 000 groups, the JAX
+scatters for `min` and `max` were about 1.5 times faster than the padded form. A scatter
+along an axis of a two-dimensional array gave the same values as `np.bincount` on each
+row, with NumPy and with JAX.
+
+The padded form builds a matrix of positions with one row for each group and one column
+for each member. It gathers the values with `take`, and it replaces the missing members
+of a short group with the identity value of the reduction. It then reduces along the
+member axis. A prototype returned the same values as the Polars `group_by` for `sum`,
+`prod`, `min`, `max` and `mean`. It used NumPy values, JAX values and `jax.jit`. The
+matrix has one cell for each member and group, padded to the largest group. For groups
+of equal size, this is the number of entries. For one group of 1 000 000 entries and 999
+groups of one entry, it is about 999 000 000 cells. The padded form raises `ValueError`
+when the matrix exceeds a factor times the number of entries, see
+[open question 2](#open-questions). The scatters and the lazy implementation have no
+such limit.
+
+`xpx.at(...).add` cannot be the scatter, because its result depends on the namespace.
+For NumPy, `xpx.at` copies the array and runs `x[idx] = x[idx] + y`. This gathers the
+old values, adds, and writes the sums back, so the last write wins for a repeated index.
+JAX calls its own scatter operation, which accumulates. For the codes `[0, 1, 0, 2, 1]`
+and the values `[1, 2, 3, 4, 5]`, NumPy returned `[3, 5, 4]` and JAX returned the sums
+`[4, 7, 4]`. NumPy also returned `[3, 5, 4]` for `min`, where the minima are
+`[1, 2, 4]`. The documentation of `xpx.at` in version 0.7.2 does not mention repeated
+indices. `xpx.at(...).set` with unique indices is correct, and `pivot` keeps using it.
 
 ### Label actions
 
@@ -1170,8 +1195,9 @@ def _generate_reduction(op_generator):
 4. `axis=None` returns a zero-dimensional array with an empty label tuple.
    `EagerFrameLabeledArray` already accepts this shape.
 5. Add the argument `over` to all reductions except `argmin` and `argmax`, see
-   [Reductions over labels](#reductions-over-labels). The positions come from the
-   DataFrame backend, and stage 4 measures them against the computation with NumPy.
+   [Reductions over labels](#reductions-over-labels). The group codes come from the
+   DataFrame backend. Add `scatter_reduce` with the NumPy and JAX scatters and the
+   padded form.
 
 **Tests.** Case table entries for each reduction with an integer axis, a negative axis,
 a tuple of axes, `axis=None` and `keepdims=True`. Reductions over an axis of size 0 and
@@ -1180,8 +1206,9 @@ over values with NaN are compared with NumPy. The property test for `keepdims` f
 `sort_by_labels` gets a test with shuffled labels, which must give the same labeled
 array. A reduction with `over` is compared with the `pivot` of the columns followed by
 the reduction. The test uses groups of equal size, groups of other sizes and `jax.jit`.
-`argmin` with `over` and an input with both `axis` and `over` raise `ValueError`. A
-skewed group raises `ValueError` above the limit.
+`argmin` with `over` and an input with both `axis` and `over` raise `ValueError`. The
+padded form gets the same tests with `array-api-strict` values. A skewed group raises
+`ValueError` above the limit in the padded form.
 
 ### Stage 5: axis manipulation
 
@@ -2419,9 +2446,6 @@ comparison in stage 1, P2 and P3 in stage 5, and P4 and P5 in stage 8.
 1. Should integer overflow in the lazy implementation stay a documented difference
    between backends?
 
-2. Which factor limits the matrix of a reduction with `over` in the eager
-   implementation? A small factor protects the memory, and a large factor accepts more
-   skewed groups. Stage 4 measures a default.
-
-3. Should the aliases `abs_` and `round_` raise a deprecation warning, or stay without a
-   warning?
+2. Which factor limits the matrix of the padded form of a reduction with `over`? A small
+   factor protects the memory, and a large factor accepts more skewed groups. Stage 4
+   measures a default.
