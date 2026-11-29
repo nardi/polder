@@ -1,14 +1,19 @@
 from __future__ import annotations
 
+import math
+import operator
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from functools import cached_property
 from typing import Any, Self, cast, overload
 
+import array_api_compat
 import numpy as np
 from narwhals import Expr
 
 import polder.eager.binary as binary
+import polder.eager.data_types as data_types
+import polder.eager.like as like
 import polder.eager.unary as unary
 import polder.operations.align as operation_align
 from polder.eager.align import align
@@ -161,6 +166,73 @@ class EagerFrameLabeledArray[LabelFrameT: AnyDataFrame, ValueArrayT: ValueArray]
         """The shape of the array, as a tuple with one size per axis."""
         # The validity of the shape is checked during __post_init__.
         return cast(tuple[int, ...], self._values.shape)
+
+    @property
+    def ndim(self) -> int:
+        """The number of dimensions of the array."""
+        return len(self._labels)
+
+    @property
+    def device(self) -> Any:
+        """The device of the values. Under `jax.jit`, the device of a traced array is not
+        known and the value is `None`."""
+        return array_api_compat.device(self._values)
+
+    def size(self) -> int:
+        """The number of entries of the array, which is the product of its shape."""
+        return math.prod(self.shape())
+
+    def dtype(self) -> Any:
+        """The data type of the entries, as a data type of the array library."""
+        return self._values.dtype
+
+    @property
+    def T(self) -> Self:
+        """The transpose of an array with two dimensions."""
+        if self.ndim != 2:
+            raise ValueError(
+                f"`T` needs an array with 2 dimensions, but this array has {self.ndim}. "
+                "Use `mT` to swap the last two axes."
+            )
+        return self.mT
+
+    @property
+    def mT(self) -> Self:
+        """The array with its last two axes swapped. It needs at least two dimensions."""
+        if self.ndim < 2:
+            raise ValueError(
+                f"`mT` needs an array with at least 2 dimensions, but this array has "
+                f"{self.ndim}."
+            )
+        *stack, second_last, last = self._labels
+        values = self.array_namespace.matrix_transpose(self._values)
+        return type(self)(Labels((*stack, last, second_last)), values)
+
+    def _scalar(self, name: str) -> Any:
+        """Return the values of an array with zero dimensions, for a conversion to a
+        Python scalar of the type `name`. The type of the values depends on the array
+        library, so the result has the type `Any`."""
+        if self.ndim != 0:
+            raise TypeError(
+                f"Only an array with 0 dimensions can be converted to a Python {name}, "
+                f"but this array has {self.ndim}."
+            )
+        return self._values
+
+    def __bool__(self) -> bool:
+        return bool(self._scalar("bool"))
+
+    def __int__(self) -> int:
+        return int(self._scalar("int"))
+
+    def __float__(self) -> float:
+        return float(self._scalar("float"))
+
+    def __complex__(self) -> complex:
+        return complex(self._scalar("complex"))
+
+    def __index__(self) -> int:
+        return operator.index(self._scalar("index"))
 
     def __getitem__(
         self, indices: AxisIndices[ValueArrayT] | tuple[AxisIndices[ValueArrayT], ...]
@@ -409,4 +481,6 @@ type AnyEagerFrameLabeledArray = EagerFrameLabeledArray[Any, Any]
 
 # Register the operations that dispatch on the array class.
 unary.register_operations(EagerFrameLabeledArray)
+data_types.register_operations(EagerFrameLabeledArray)
+like.register_operations(EagerFrameLabeledArray)
 operation_align.register(EagerFrameLabeledArray, align)

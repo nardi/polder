@@ -62,6 +62,56 @@ class FrameLabeledArray[LabelFrameT: AnyDataFrame, ValueArrayT: ValueArray](Prot
         """The shape of the array."""
         ...
 
+    @property
+    def ndim(self) -> int:
+        """The number of dimensions of the array. This never computes anything."""
+        ...
+
+    @property
+    def device(self) -> Any:
+        """The device of the values. This never computes anything. Under `jax.jit`, the
+        device of a traced array is not known and the value is `None`."""
+        ...
+
+    def size(self) -> int:
+        """The number of entries of the array, which is the product of its shape."""
+        ...
+
+    def dtype(self) -> Any:
+        """The data type of the entries. The type of the result depends on the array
+        library of the values."""
+        ...
+
+    @property
+    def T(self) -> Self:
+        """The transpose of an array with two dimensions."""
+        ...
+
+    @property
+    def mT(self) -> Self:
+        """The array with its last two axes swapped. It needs at least two dimensions."""
+        ...
+
+    def __bool__(self) -> bool:
+        """Convert an array with zero dimensions to a Python `bool`."""
+        ...
+
+    def __int__(self) -> int:
+        """Convert an array with zero dimensions to a Python `int`."""
+        ...
+
+    def __float__(self) -> float:
+        """Convert an array with zero dimensions to a Python `float`."""
+        ...
+
+    def __complex__(self) -> complex:
+        """Convert an array with zero dimensions to a Python `complex`."""
+        ...
+
+    def __index__(self) -> int:
+        """Convert an integer array with zero dimensions to a Python `int`."""
+        ...
+
     def __getitem__(
         self,
         indices: AxisIndices[ValueArrayT] | tuple[AxisIndices[ValueArrayT], ...],

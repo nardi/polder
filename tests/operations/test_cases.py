@@ -61,7 +61,10 @@ def test_reference(case: Case, value_array_type):
     the labels follow the rule of the function."""
     numpy_values, arrays = _build_inputs(case, value_array_type)
     result = case.function(*arrays)
-    _assert_values_close(result.values(), case.reference(*numpy_values))
+    if case.check_values:
+        _assert_values_close(result.values(), case.reference(*numpy_values))
+    else:
+        assert result.shape() == case.reference(*numpy_values).shape
     assert isinstance(result.values(), value_array_type.value)
     _assert_labels_equal(result, make_result_labels(case))
 
@@ -115,7 +118,9 @@ def test_label_independence(case: Case):
 
 
 @pytest.mark.parametrize(
-    "case", [c for c in CASES if c.domain != "complex"], ids=_case_id
+    "case",
+    [c for c in CASES if c.domain != "complex" and c.jit],
+    ids=_case_id,
 )
 def test_jit(case: Case):
     """The function works under `jax.jit`, and a call with new arrays that have equal
@@ -131,7 +136,8 @@ def test_jit(case: Case):
 
     jitted = jax.jit(traced)
     result = jitted(*arrays)
-    _assert_values_close(result.values(), np.asarray(expected.values()))
+    if case.check_values:
+        _assert_values_close(result.values(), np.asarray(expected.values()))
     assert Labels(result.labels()) == Labels(expected.labels())
     assert trace_count == 1
 

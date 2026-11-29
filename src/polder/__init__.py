@@ -4,6 +4,8 @@ from polder.lazy.array import LazyFrameLabeledArray
 from polder.operations.align import align
 from polder.operations.conversion import convert
 from polder.operations.creation import from_frame, from_values_and_labels
+from polder.operations.data_types import astype, to_device
+from polder.operations.like import empty_like, full_like, ones_like, zeros_like
 from polder.operations.unary import abs_ as abs
 from polder.operations.unary import (
     acos,
@@ -65,6 +67,13 @@ __all__ = [
     "from_values_and_labels",
     # Conversion operations
     "convert",
+    "astype",
+    "to_device",
+    # Operations that create an array like another array
+    "zeros_like",
+    "ones_like",
+    "empty_like",
+    "full_like",
     # Alignment
     "align",
     # Unary operations

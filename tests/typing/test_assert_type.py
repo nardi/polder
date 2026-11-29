@@ -84,3 +84,16 @@ def test_align_keeps_the_array_type():
     first, second = pld.align(array, array)
     assert_type(first, EagerFrameLabeledArray[PolarsLabels, NumpyArray])
     assert_type(second, EagerFrameLabeledArray[PolarsLabels, NumpyArray])
+
+
+def test_accessors_and_conversions():
+    matrix_values: np.ndarray = np.zeros((2, 2))
+    array = pld.from_values_and_labels(matrix_values, [LABELS, LABELS])
+    expected = EagerFrameLabeledArray[PolarsLabels, NumpyArray]
+    assert_type(array.ndim, int)
+    assert_type(array.size(), int)
+    assert_type(array.T, expected)
+    assert_type(array.mT, expected)
+    assert_type(pld.astype(array, np.float32), expected)
+    assert_type(pld.zeros_like(array), expected)
+    assert_type(pld.full_like(array, 1.0), expected)

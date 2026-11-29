@@ -39,6 +39,8 @@ class Case:
     """Whether the lazy implementation supports the function."""
     jit: bool = True
     """Whether the function works on JAX arrays under `jax.jit`."""
+    check_values: bool = True
+    """Whether the values of the result are defined and compared with the reference."""
 
 
 # The unary functions that the lazy implementation supports.
@@ -164,7 +166,59 @@ def _binary_cases() -> list[Case]:
     return cases
 
 
-CASES: list[Case] = _unary_cases() + _binary_cases()
+def _accessor_cases() -> list[Case]:
+    """The functions of stage 2, which create an array from one array."""
+    return [
+        Case(
+            name="astype",
+            function=lambda a: pld.astype(a, a.array_namespace.float32),
+            reference=lambda x: x.astype(np.float32),
+        ),
+        Case(
+            name="zeros_like",
+            function=pld.zeros_like,
+            reference=np.zeros_like,
+        ),
+        Case(
+            name="ones_like",
+            function=pld.ones_like,
+            reference=np.ones_like,
+        ),
+        Case(
+            name="full_like",
+            function=lambda a: pld.full_like(a, 2.5),
+            reference=lambda x: np.full_like(x, 2.5),
+        ),
+        Case(
+            name="empty_like",
+            function=pld.empty_like,
+            reference=np.empty_like,
+            check_values=False,
+        ),
+        Case(
+            name="to_device",
+            function=lambda a: pld.to_device(a, a.device),
+            reference=lambda x: x,
+        ),
+        Case(
+            name="T",
+            function=lambda a: a.T,
+            reference=lambda x: x.T,
+            axes=(("a", "b"),),
+            result_axes=("b", "a"),
+        ),
+        Case(
+            name="mT",
+            function=lambda a: a.mT,
+            reference=lambda x: np.swapaxes(x, -1, -2),
+            shapes=((2, 4, 3),),
+            axes=(("a", "b", "c"),),
+            result_axes=("a", "c", "b"),
+        ),
+    ]
+
+
+CASES: list[Case] = _unary_cases() + _binary_cases() + _accessor_cases()
 
 # Public names that have no entry in the table, each with the reason.
 EXCLUDED: dict[str, str] = {

@@ -87,3 +87,25 @@ The `align` function reorders arrays so that their labels match. See
 [Alignment](../guide/alignment.md) for an introduction.
 
 ::: polder.operations.align.align
+
+## Data types and devices
+
+These functions keep the labels and change the values. See
+[Shape, type and device](../guide/eager-arrays.md#shape-type-and-device) for an
+introduction. The lazy implementation does not support them yet.
+
+::: polder.operations.data_types.astype
+
+::: polder.operations.data_types.to_device
+
+## Arrays like another array
+
+These functions create an array with the shape and the labels of another array.
+
+::: polder.operations.like.zeros_like
+
+::: polder.operations.like.ones_like
+
+::: polder.operations.like.empty_like
+
+::: polder.operations.like.full_like

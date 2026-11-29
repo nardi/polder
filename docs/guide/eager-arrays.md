@@ -116,6 +116,44 @@ def f(a):
 result = f(array)   # tracing works through the labels
 ```
 
+## Shape, type and device
+
+An array has the accessors of an array API array. The number of dimensions `ndim` and the
+`device` are properties, because reading them never starts a computation. `shape()`,
+`size()` and `dtype()` are methods, so that they have the same form for each implementation.
+`T` transposes an array with two dimensions, and `mT` swaps the last two axes. The labels
+move with their axes.
+
+```{.python continuation}
+array = pld.from_values_and_labels(np.arange(6.0).reshape(3, 2), [
+    pl.DataFrame({"x": [0, 1, 2]}),
+    pl.DataFrame({"y": [10, 20]}),
+])
+
+assert array.ndim == 2
+assert array.shape() == (3, 2)
+assert array.size() == 6
+assert array.T.shape() == (2, 3)
+assert array.T.labels(0).columns == ["y"]
+```
+
+The functions `astype` and `to_device` change the data type and the device of the values and
+keep the labels. `zeros_like`, `ones_like`, `full_like` and `empty_like` create an array
+with the shape and the labels of another array. The data type is a data type of the array
+library of the values, such as `array.array_namespace.float32`.
+
+```{.python continuation}
+as_float32 = pld.astype(array, array.array_namespace.float32)
+assert as_float32.values().dtype == np.float32
+
+zeros = pld.zeros_like(array)
+assert zeros.labels() == array.labels()
+```
+
+An array with zero dimensions converts to a Python scalar with `float`, `int`, `complex`,
+`bool` and `operator.index`. An array with more dimensions raises a `TypeError`. Under
+`jax.jit` the values are not known, so these conversions raise the error of JAX.
+
 ## What you can do next
 
 Everything in the rest of the user guide applies to eager arrays:
