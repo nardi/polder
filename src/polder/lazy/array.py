@@ -4,7 +4,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from functools import cached_property
 from types import ModuleType
-from typing import Any, Generic, Self, TypeAlias, TypeVar, cast, overload
+from typing import Any, Self, cast, overload
 
 import narwhals as nw
 import numpy as np
@@ -12,14 +12,13 @@ import numpy as np
 import polder.lazy.binary as binary
 import polder.lazy.unary as unary
 from polder.config import use_eager_evaluation_for_lazy_arrays
+from polder.lazy.frames import as_lazy
 from polder.lazy.pivot import pivot, unpivot
-from polder.protocols.array import AnyArray, ArrayAxisIndices, FrameLabeledArray
+from polder.protocols.array import ArrayAxisIndices, AxisIndices, FrameLabeledArray
+from polder.protocols.value_array import ValueArray
 from polder.utils.indexer import indexermethod
 
-AnyExternalFrame: TypeAlias = nw.DataFrame[Any]
-ExternalFrameType = TypeVar("ExternalFrameType", bound=AnyExternalFrame)
-AnyInternalFrame: TypeAlias = nw.LazyFrame[Any] | nw.DataFrame[Any]
-InternalFrameType = TypeVar("InternalFrameType", bound=AnyInternalFrame)
+type AnyExternalFrame = nw.DataFrame[Any]
 
 
 def _create_index_df(shape: Sequence[int], frame_ns: ModuleType):
@@ -37,21 +36,21 @@ def swap_args(f):
 
 
 @dataclass(frozen=True, eq=False, slots=True)
-class LazyFrameLabeledArray(
-    Generic[ExternalFrameType, InternalFrameType],
-    FrameLabeledArray[ExternalFrameType, np.ndarray],
-):
+class LazyFrameLabeledArray[
+    ExternalFrameT: AnyExternalFrame,
+    InternalFrameT: (nw.LazyFrame[Any], nw.DataFrame[Any]),
+](FrameLabeledArray[ExternalFrameT, np.ndarray]):
     """A variant of FrameLabeledArray that stores all data (labels and values)
     in a table (long) format, and resolves into an array lazily."""
 
-    _indexed_labels: tuple[InternalFrameType | None, ...]
+    _indexed_labels: tuple[InternalFrameT | None, ...]
     """The labels for each axis in the array. These contain an additional column
     `__index` which specifies the ordering."""
-    _values: InternalFrameType
+    _values: InternalFrameT
     """The values for the array. These are stored in long format, with an
     index-column for each axis named `__index0`, `__index1`, etc. and a single
     `value` column."""
-    _shape: InternalFrameType
+    _shape: InternalFrameT
     """The shape of the array. Because the values are lazily computed, this is a
     separate computation that guarantees the validity of the array. This is a
     table with two columns, `axis` and `size`."""
@@ -61,7 +60,10 @@ class LazyFrameLabeledArray(
     """The native namespace used to construct Narwhals DataFrames."""
 
     @staticmethod
-    def maybe_lazy(frame: AnyExternalFrame) -> AnyInternalFrame:
+    def maybe_lazy(frame: AnyExternalFrame) -> Any:
+        """Return a lazy frame, or the unchanged frame when eager evaluation is
+        configured. The result type depends on that runtime setting, so the return
+        type is `Any`."""
         use_lazy_frames = not use_eager_evaluation_for_lazy_arrays()
 
         if use_lazy_frames:
@@ -70,8 +72,8 @@ class LazyFrameLabeledArray(
 
     @classmethod
     def from_values_and_labels(
-        cls, values: AnyArray, labels: Sequence[ExternalFrameType | None]
-    ) -> LazyFrameLabeledArray[ExternalFrameType, AnyInternalFrame]:
+        cls, values: ValueArray, labels: Sequence[ExternalFrameT | None]
+    ) -> LazyFrameLabeledArray[ExternalFrameT, Any]:
         """Construct a lazy array from a value array and one label frame per axis.
 
         The values are converted to NumPy and stored in long format, with one row per
@@ -119,8 +121,8 @@ class LazyFrameLabeledArray(
 
     @classmethod
     def from_frame(
-        cls, frame: ExternalFrameType, *, value_column: str = "value"
-    ) -> LazyFrameLabeledArray[ExternalFrameType, AnyInternalFrame]:
+        cls, frame: ExternalFrameT, *, value_column: str = "value"
+    ) -> LazyFrameLabeledArray[ExternalFrameT, Any]:
         """Construct a one-dimensional lazy array from a single frame in long format.
 
         The `value_column` holds the values and the remaining columns become the labels of
@@ -150,7 +152,7 @@ class LazyFrameLabeledArray(
         return LazyFrameLabeledArray(labels, values, shape, n_dims, frame_ns)
 
     @indexermethod
-    def values(self, *indices: ArrayAxisIndices) -> np.ndarray:
+    def values(self, *indices: ArrayAxisIndices[np.ndarray]) -> np.ndarray:
         """Resolve the lazy computation and return the values as a NumPy array.
 
         The backing frames are collected and reshaped into an array of the array's shape,
@@ -161,7 +163,7 @@ class LazyFrameLabeledArray(
         indexed_values = (
             value_index
             .lazy()
-            .join(self._values.lazy(), on=index_columns, how="left")
+            .join(as_lazy(self._values), on=index_columns, how="left")
             .sort(index_columns)
             .collect()
         )
@@ -177,16 +179,14 @@ class LazyFrameLabeledArray(
         return values
 
     @overload
-    def labels(self, axis: int) -> ExternalFrameType | None: ...
+    def labels(self, axis: int) -> ExternalFrameT | None: ...
 
     @overload
-    def labels(
-        self, axis: slice | None = ...
-    ) -> Sequence[ExternalFrameType | None]: ...
+    def labels(self, axis: slice | None = ...) -> Sequence[ExternalFrameT | None]: ...
 
     def labels(
         self, axis: int | slice | None = None
-    ) -> ExternalFrameType | None | Sequence[ExternalFrameType | None]:
+    ) -> ExternalFrameT | None | Sequence[ExternalFrameT | None]:
         """Return the label frame for a single axis, or all axes.
 
         The internal ordering column is dropped and the frames are collected into the
@@ -197,12 +197,12 @@ class LazyFrameLabeledArray(
         selected_labels = self._indexed_labels[axis]
 
         def collect_labels(
-            axis_labels: AnyInternalFrame,
-        ) -> ExternalFrameType:
+            axis_labels: InternalFrameT,
+        ) -> ExternalFrameT:
             # We ensure we have the right DataFrame type, but this cannot be
             # deduced by the type checker, so we do a cast.
             return cast(
-                ExternalFrameType,
+                ExternalFrameT,
                 axis_labels
                 .lazy()
                 .sort("__index")
@@ -237,7 +237,7 @@ class LazyFrameLabeledArray(
         shape = (
             axes
             .lazy()
-            .join(self._shape.lazy(), on="axis", how="left")
+            .join(as_lazy(self._shape), on="axis", how="left")
             .sort("axis")
             .collect()
         )
@@ -259,7 +259,7 @@ class LazyFrameLabeledArray(
         computations, and store the results in a new lazy array."""
 
         collect_frame = lambda frame: cast(
-            InternalFrameType, self.maybe_lazy(frame.lazy().collect())
+            InternalFrameT, self.maybe_lazy(frame.lazy().collect())
         )
 
         return type(self)(
@@ -311,18 +311,14 @@ class LazyFrameLabeledArray(
     __gt__ = binary.gt
     __ge__ = binary.ge
     # Apparently __eq__ is supposed to return boolean, does Numpy break this rule too?
-    __eq__ = binary.eq  # type: ignore
-    __ne__ = binary.ne  # type: ignore
+    __eq__ = binary.eq
+    __ne__ = binary.ne
 
     ## Unimplemented protocol members ##
 
     def __getitem__(
         self,
-        indices: int
-        | slice[Any, Any, Any]
-        | Any
-        | nw.Expr
-        | tuple[int | slice[Any, Any, Any] | Any | nw.Expr, ...],
+        indices: AxisIndices[np.ndarray] | tuple[AxisIndices[np.ndarray], ...],
     ) -> Self:
         raise NotImplementedError
 
@@ -333,7 +329,4 @@ class LazyFrameLabeledArray(
         raise NotImplementedError
 
 
-AnyLazyFrameLabeledArray = LazyFrameLabeledArray[Any, Any]
-SomeLazyFrameLabeledArray = TypeVar(
-    "SomeLazyFrameLabeledArray", bound=AnyLazyFrameLabeledArray
-)
+type AnyLazyFrameLabeledArray = LazyFrameLabeledArray[Any, Any]

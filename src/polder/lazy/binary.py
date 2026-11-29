@@ -2,30 +2,27 @@ from __future__ import annotations
 
 import operator
 from collections.abc import Callable
-from typing import TYPE_CHECKING, TypeAlias
+from typing import TYPE_CHECKING, cast
 
 import narwhals as nw
 import numpy as np
 
 from polder.lazy.align import align
+from polder.protocols.value_array import Scalar
 
 if TYPE_CHECKING:
-    from polder.lazy.array import SomeLazyFrameLabeledArray
-
-Scalar: TypeAlias = int | float | complex | bool
+    from polder.lazy.array import AnyLazyFrameLabeledArray
 
 
 def _generate_binop(op: Callable[[nw.Expr, nw.Expr], nw.Expr]):
-    def _perform_binop(
-        left: SomeLazyFrameLabeledArray | Scalar,
-        right: SomeLazyFrameLabeledArray | Scalar,
+    def _perform_binop[ArrayT: AnyLazyFrameLabeledArray](
+        left: ArrayT | Scalar,
+        right: ArrayT | Scalar,
         /,
-    ) -> SomeLazyFrameLabeledArray:
+    ) -> ArrayT:
         from polder.lazy.array import LazyFrameLabeledArray
 
-        def upcast_scalar(
-            ref_array: SomeLazyFrameLabeledArray, scalar: Scalar
-        ) -> SomeLazyFrameLabeledArray:
+        def upcast_scalar(ref_array: ArrayT, scalar: Scalar) -> ArrayT:
             frame_ns = ref_array._frame_ns
             n_dims = ref_array._n_dims
             indexed_labels = tuple(None for _ in ref_array._indexed_labels)
@@ -72,7 +69,7 @@ def _generate_binop(op: Callable[[nw.Expr, nw.Expr], nw.Expr]):
         )
 
         shape = left_array._shape.join(
-            right_array._shape,  # type: ignore
+            right_array._shape,
             on="axis",
             how="inner",
         ).select("axis", nw.max_horizontal("size", "size_right").alias("size"))
@@ -97,13 +94,13 @@ def _generate_binop(op: Callable[[nw.Expr, nw.Expr], nw.Expr]):
         # Combine the values in both arrays.
         if aligned_axis_columns:
             values = left_array._values.join(
-                right_array._values,  # type: ignore
+                right_array._values,
                 on=aligned_axis_columns,
                 how="inner",
             )
         else:
             values = left_array._values.join(
-                right_array._values,  # type: ignore
+                right_array._values,
                 how="cross",
             )
 
@@ -123,7 +120,9 @@ def _generate_binop(op: Callable[[nw.Expr, nw.Expr], nw.Expr]):
             op(nw.col("value"), nw.col("value_right")).alias("value"),
         )
 
-        return type(left_array)(indexed_labels, values, shape, n_dims, frame_ns)  # type: ignore
+        return cast(
+            ArrayT, type(left_array)(indexed_labels, values, shape, n_dims, frame_ns)
+        )
 
     return _perform_binop
 

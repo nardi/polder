@@ -1,25 +1,24 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
-from typing import TYPE_CHECKING, Generic, NamedTuple, TypeAlias
+from typing import TYPE_CHECKING, NamedTuple
 
 import numpy as np
-from narwhals.typing import DataFrameT
 
 from polder.eager._narwhals_df_equals import narwhals_df_equals
 from polder.protocols.array import AnyDataFrame
 from polder.utils.orderedset import orderedset
 
 if TYPE_CHECKING:
-    from polder.eager.array import SomeEagerFrameLabeledArray
+    from polder.eager.array import AnyEagerFrameLabeledArray
 
 
-class AlignmentResults(Generic[DataFrameT], NamedTuple):
-    labels: DataFrameT | None
+class AlignmentResults(NamedTuple):
+    labels: AnyDataFrame | None
     value_indices: tuple[slice | np.ndarray, ...]
 
 
-def _align_labels(label_frames: Sequence[DataFrameT]) -> AlignmentResults[DataFrameT]:
+def _align_labels(label_frames: Sequence[AnyDataFrame]) -> AlignmentResults:
     # If there is only one frame, nothing to do.
     if len(label_frames) == 1:
         return AlignmentResults(label_frames[0], (slice(None),))
@@ -60,7 +59,7 @@ def _align_labels(label_frames: Sequence[DataFrameT]) -> AlignmentResults[DataFr
     return AlignmentResults(aligned_labels, value_indices)
 
 
-def _check_label_alignment(label_frames: Sequence[DataFrameT]) -> None:
+def _check_label_alignment(label_frames: Sequence[AnyDataFrame]) -> None:
     """Checks if label frames are already aligned."""
     # If there is only one frame, nothing to do.
     if len(label_frames) == 1:
@@ -79,7 +78,7 @@ def _check_label_alignment(label_frames: Sequence[DataFrameT]) -> None:
 
     # Check that all frames are equal after reordering columns.
     aligned_labels = label_frames[0].select(columns)
-    unaligned_frames: list[DataFrameT] = []
+    unaligned_frames: list[AnyDataFrame] = []
     for frame in label_frames[1:]:
         other_labels = frame.select(columns)
         if not narwhals_df_equals(aligned_labels, other_labels):
@@ -91,15 +90,15 @@ def _check_label_alignment(label_frames: Sequence[DataFrameT]) -> None:
         )
 
 
-AxisNumbers: TypeAlias = tuple[int, ...]
+type AxisNumbers = tuple[int, ...]
 """A set of axes to align over the provided arrays."""
 
 
-def align(
-    *arrays: SomeEagerFrameLabeledArray,
+def align[ArrayT: AnyEagerFrameLabeledArray](
+    *arrays: ArrayT,
     axes: Iterable[AxisNumbers] | None = None,
     check_only: bool = False,
-) -> tuple[SomeEagerFrameLabeledArray, ...]:
+) -> tuple[ArrayT, ...]:
     if not arrays:
         return ()
 

@@ -4,41 +4,50 @@ import itertools
 from collections.abc import Mapping, Sequence
 from functools import reduce
 from types import ModuleType
-from typing import TYPE_CHECKING, Any, Generic, NamedTuple, TypeAlias, cast
+from typing import TYPE_CHECKING, Any, NamedTuple, cast
 
 import narwhals as nw
-import narwhals.typing as nwt
+
+from polder.protocols.array import AxesSlice, AxisLabelsToPivot
 
 if TYPE_CHECKING:
-    from polder.lazy.array import (
-        ExternalFrameType,
-        LazyFrameLabeledArray,
-    )
+    from polder.lazy.array import LazyFrameLabeledArray
 
 _NO_FILL = object()
 
-AxisLabelsSpecifier: TypeAlias = Sequence[str]
-AxisLabelsToPivot: TypeAlias = AxisLabelsSpecifier | Sequence[AxisLabelsSpecifier]
-AxesSlice = tuple[int, int]
 
-
-class ArrayAttributes(Generic[nwt.FrameT], NamedTuple):
+class ArrayAttributes[FrameT: (nw.DataFrame[Any], nw.LazyFrame[Any])](NamedTuple):
     """Convenience class to hold the data needed to construct a LazyFrameLabeledArray."""
 
-    indexed_labels: tuple[nwt.FrameT | None, ...]
-    values: nwt.FrameT
-    shape: nwt.FrameT
+    indexed_labels: tuple[FrameT | None, ...]
+    values: FrameT
+    shape: FrameT
     n_dims: int
     frame_ns: ModuleType
 
 
-def pivot(
-    arr: LazyFrameLabeledArray[ExternalFrameType, nwt.FrameT],
+def _match_frame_kind[FrameT: (nw.DataFrame[Any], nw.LazyFrame[Any])](
+    frame: nw.DataFrame[Any], reference: FrameT
+) -> FrameT:
+    """Return `frame` as the same kind of frame as `reference`, either eager or lazy.
+
+    The type checker cannot tell which kind a constrained type variable stands for,
+    so the `cast` calls state that the result has the kind of `reference`."""
+    if isinstance(reference, nw.LazyFrame):
+        return cast(FrameT, frame.lazy())
+    return cast(FrameT, frame)
+
+
+def pivot[
+    ExternalFrameT: nw.DataFrame[Any],
+    FrameT: (nw.DataFrame[Any], nw.LazyFrame[Any]),
+](
+    arr: LazyFrameLabeledArray[ExternalFrameT, FrameT],
     /,
     *,
     axis_labels_to_pivot: Mapping[int, AxisLabelsToPivot],
     fill_value: Any = _NO_FILL,
-) -> LazyFrameLabeledArray[ExternalFrameType, nwt.FrameT]:
+) -> LazyFrameLabeledArray[ExternalFrameT, FrameT]:
     """Pivots one or more label columns into a new axis.
 
     The `pivot` function can be used to split an axis into multiple orthogonal axes. Suppose an axis
@@ -86,12 +95,12 @@ def pivot(
     )
 
 
-def _pivot_single_axis(
-    arr: ArrayAttributes[nwt.FrameT],
+def _pivot_single_axis[FrameT: (nw.DataFrame[Any], nw.LazyFrame[Any])](
+    arr: ArrayAttributes[FrameT],
     axis: int,
     pivot_spec: AxisLabelsToPivot,
     fill_value: Any,
-) -> ArrayAttributes[nwt.FrameT]:
+) -> ArrayAttributes[FrameT]:
     """Pivot a single axis, potentially creating one or more new axes."""
     pivot_groups = _normalize_pivot_spec(pivot_spec)
 
@@ -113,12 +122,12 @@ def _normalize_pivot_spec(spec: AxisLabelsToPivot) -> list[list[str]]:
     return [list(group) for group in spec]
 
 
-def _pivot_single_group(
-    arr: ArrayAttributes[nwt.FrameT],
+def _pivot_single_group[FrameT: (nw.DataFrame[Any], nw.LazyFrame[Any])](
+    arr: ArrayAttributes[FrameT],
     axis: int,
     pivot_cols: list[str],
     fill_value: Any,
-) -> ArrayAttributes[nwt.FrameT]:
+) -> ArrayAttributes[FrameT]:
     labels_frame = arr.indexed_labels[axis]
     if labels_frame is None:
         raise ValueError(f"Cannot pivot unlabeled axis {axis}")
@@ -133,24 +142,22 @@ def _pivot_single_group(
 
     # Determine unique combinations of keep columns (these become the new axis
     # labels).
-    keep_labels = cast(
-        nwt.FrameT,
+    keep_labels = (
         labels_frame
         .select(nw.col("__index").alias("__orig_index"), *keep_cols)
         .unique(keep_cols)
         .with_row_index("__index", order_by="__orig_index")
-        .drop("__orig_index"),
+        .drop("__orig_index")
     )
 
     # Determine unique combinations of pivot columns (these become the new axis
     # labels to insert).
-    pivot_labels = cast(
-        nwt.FrameT,
+    pivot_labels = (
         labels_frame
         .select(nw.col("__index").alias("__orig_index"), *pivot_cols)
         .unique(pivot_cols)
         .with_row_index("__index", order_by="__orig_index")
-        .drop("__orig_index"),
+        .drop("__orig_index")
     )
 
     # Insert the new label frames in the right location.
@@ -196,12 +203,12 @@ def _pivot_single_group(
         labels_frame
         .rename({"__index": "__pivoted_index"})
         .join(
-            keep_labels.rename({"__index": f"__index{axis}"}),  # type: ignore
+            keep_labels.rename({"__index": f"__index{axis}"}),
             on=keep_cols,
             how="left",
         )
         .join(
-            pivot_labels.rename({"__index": f"__index{axis + 1}"}),  # type: ignore
+            pivot_labels.rename({"__index": f"__index{axis + 1}"}),
             on=pivot_cols,
             how="left",
         )
@@ -211,7 +218,7 @@ def _pivot_single_group(
         values
         .rename({f"__index{axis}": "__pivoted_index"})
         .join(
-            pivoted_axis_idx_mapping,  # type: ignore
+            pivoted_axis_idx_mapping,
             on="__pivoted_index",
             how="left",
         )
@@ -224,12 +231,14 @@ def _pivot_single_group(
     if fill_value is not _NO_FILL:
         # Create a frame containing value indices for all label combinations.
         index_columns = [f"__index{i}" for i in range(n_dims)]
-        all_labels_idx = reduce(
-            lambda a, b: a.join(b, how="cross"),  # type: ignore
+        all_labels_idx: FrameT = reduce(
+            lambda a, b: a.join(b, how="cross"),
             [
                 frame.select(nw.col("__index").alias(col))
                 if frame is not None
-                else nw.from_dict({col: [0]}, native_namespace=arr.frame_ns)
+                else _match_frame_kind(
+                    nw.from_dict({col: [0]}, native_namespace=arr.frame_ns), values
+                )
                 for col, frame in zip(index_columns, indexed_labels)
             ],
         )
@@ -237,7 +246,7 @@ def _pivot_single_group(
         # Anti-join the values onto these in order to find non-existent combinations.
         values_schema = values.collect_schema()
         filled_missing_values = all_labels_idx.join(
-            values,  # type: ignore
+            values,
             on=index_columns,
             how="anti",
         ).with_columns(nw.lit(fill_value).cast(values_schema["value"]).alias("value"))
@@ -248,19 +257,18 @@ def _pivot_single_group(
             filled_missing_values.select(*index_columns, "value"),
         ])
 
-    # A cast to satisfy the type checker.
-    # TODO: can this be avoided?
-    values = cast(nwt.FrameT, values)
-
     return ArrayAttributes(indexed_labels, values, shape, n_dims, arr.frame_ns)
 
 
-def unpivot(
-    arr: LazyFrameLabeledArray[ExternalFrameType, nwt.FrameT],
+def unpivot[
+    ExternalFrameT: nw.DataFrame[Any],
+    FrameT: (nw.DataFrame[Any], nw.LazyFrame[Any]),
+](
+    arr: LazyFrameLabeledArray[ExternalFrameT, FrameT],
     /,
     *,
-    axes_to_merge: Sequence[tuple[int, int]],
-) -> LazyFrameLabeledArray[ExternalFrameType, nwt.FrameT]:
+    axes_to_merge: Sequence[AxesSlice],
+) -> LazyFrameLabeledArray[ExternalFrameT, FrameT]:
     """Merge multiple consecutive axes into one.
 
     The reverse of the `pivot` operation, as that splits a single axis into
@@ -304,16 +312,19 @@ def unpivot(
             # one unlabeled axis.
             merged_axis_labels = None
 
-            value_idx_mapping = nw.from_dict(
-                {col: [0] for col in [*index_columns, "__index"]},
-                native_namespace=arr._frame_ns,
+            value_idx_mapping = _match_frame_kind(
+                nw.from_dict(
+                    {col: [0] for col in [*index_columns, "__index"]},
+                    native_namespace=arr._frame_ns,
+                ),
+                values,
             )
         else:
-            axes_labels = cast(tuple[nwt.FrameT, ...], axes_labels)
+            axes_labels = cast(tuple[FrameT, ...], axes_labels)
 
             # Create the merged labels as a cross product of the axes.
             merged_axis_labels = reduce(
-                lambda a, b: a.join(b, how="cross"),  # type: ignore
+                lambda a, b: a.join(b, how="cross"),
                 [
                     frame.select(
                         nw.col("__index").alias(idx_col), nw.exclude("__index")
@@ -336,7 +347,7 @@ def unpivot(
         # Map the merged indices in the values frame.
         values = (
             values
-            .join(value_idx_mapping, on=index_columns, how="left")  # type: ignore
+            .join(value_idx_mapping, on=index_columns, how="left")
             .drop(index_columns)
             .rename({"__index": f"__index{first_axis}"})
         )

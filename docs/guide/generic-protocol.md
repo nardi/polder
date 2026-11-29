@@ -51,15 +51,15 @@ assert normalized.values().max() == 0.5
 ```
 
 When you want to express that a function returns the *same* implementation it was given,
-use the `SomeFrameLabeledArray` type variable. This preserves the concrete type through
-the call, so a tool such as a type checker knows that passing an eager array yields an
-eager array.
+use a type parameter that is bounded by `AnyFrameLabeledArray`. This preserves the
+concrete type through the call, so a tool such as a type checker knows that passing an
+eager array yields an eager array.
 
 ```{.python continuation}
-from polder.protocols.array import SomeFrameLabeledArray
+from polder.protocols.array import AnyFrameLabeledArray
 
 
-def twice(array: SomeFrameLabeledArray) -> SomeFrameLabeledArray:
+def twice[ArrayT: AnyFrameLabeledArray](array: ArrayT) -> ArrayT:
     return array + array
 
 

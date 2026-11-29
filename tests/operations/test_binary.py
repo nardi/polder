@@ -65,7 +65,7 @@ def test_add_arrays(implementation: FrameLabeledArrayImplementation) -> None:
     array1 = create_array(values1, labels, implementation)
     array2 = create_array(values2, labels, implementation)
 
-    result = array1 + array2  # type: ignore
+    result = array1 + array2
 
     assert_array_shape_equal(result, (2, 2))
     assert_array_values_equal(result, values1 + values2)
@@ -106,7 +106,7 @@ def test_subtract_arrays(implementation: FrameLabeledArrayImplementation) -> Non
     array1 = create_array(values1, labels, implementation)
     array2 = create_array(values2, labels, implementation)
 
-    result = array1 - array2  # type: ignore
+    result = array1 - array2
 
     assert_array_shape_equal(result, (2, 2))
     assert_array_values_equal(result, values1 - values2)
@@ -151,7 +151,7 @@ def test_multiply_arrays(implementation: FrameLabeledArrayImplementation) -> Non
     array1 = create_array(values1, labels, implementation)
     array2 = create_array(values2, labels, implementation)
 
-    result = array1 * array2  # type: ignore
+    result = array1 * array2
 
     assert_array_shape_equal(result, (2, 2))
     assert_array_values_equal(result, values1 * values2)
@@ -196,7 +196,7 @@ def test_divide_arrays(implementation: FrameLabeledArrayImplementation) -> None:
     array1 = create_array(values1, labels, implementation)
     array2 = create_array(values2, labels, implementation)
 
-    result = array1 / array2  # type: ignore
+    result = array1 / array2
 
     assert_array_shape_equal(result, (2, 2))
     assert_array_values_equal(result, values1 / values2)
@@ -239,7 +239,7 @@ def test_floor_divide_arrays(implementation: FrameLabeledArrayImplementation) ->
     array1 = create_array(values1, labels, implementation)
     array2 = create_array(values2, labels, implementation)
 
-    result = array1 // array2  # type: ignore
+    result = array1 // array2
 
     assert_array_shape_equal(result, (2, 2))
     assert_array_values_equal(result, np.floor(values1 / values2))
@@ -254,7 +254,7 @@ def test_modulo_arrays(implementation: FrameLabeledArrayImplementation) -> None:
     array1 = create_array(values1, labels, implementation)
     array2 = create_array(values2, labels, implementation)
 
-    result = array1 % array2  # type: ignore
+    result = array1 % array2
 
     assert_array_shape_equal(result, (2, 2))
     assert_array_values_equal(result, values1 % values2)
@@ -269,7 +269,7 @@ def test_power_arrays(implementation: FrameLabeledArrayImplementation) -> None:
     array1 = create_array(values1, labels, implementation)
     array2 = create_array(values2, labels, implementation)
 
-    result = array1**array2  # type: ignore
+    result = array1**array2
 
     assert_array_shape_equal(result, (2, 2))
     assert_array_values_equal(result, values1**values2)
@@ -289,7 +289,7 @@ def test_bitwise_and(implementation: FrameLabeledArrayImplementation) -> None:
     array1 = create_array(values1, labels, implementation)
     array2 = create_array(values2, labels, implementation)
 
-    result = array1 & array2  # type: ignore
+    result = array1 & array2
 
     assert_array_shape_equal(result, (2, 2))
     assert_array_values_equal(result, values1 & values2)
@@ -304,7 +304,7 @@ def test_bitwise_or(implementation: FrameLabeledArrayImplementation) -> None:
     array1 = create_array(values1, labels, implementation)
     array2 = create_array(values2, labels, implementation)
 
-    result = array1 | array2  # type: ignore
+    result = array1 | array2
 
     assert_array_shape_equal(result, (2, 2))
     assert_array_values_equal(result, values1 | values2)
@@ -319,7 +319,7 @@ def test_bitwise_xor(implementation: FrameLabeledArrayImplementation) -> None:
     array1 = create_array(values1, labels, implementation)
     array2 = create_array(values2, labels, implementation)
 
-    result = array1 ^ array2  # type: ignore
+    result = array1 ^ array2
 
     assert_array_shape_equal(result, (2, 2))
     assert_array_values_equal(result, values1 ^ values2)
@@ -334,7 +334,7 @@ def test_bitwise_left_shift(implementation: FrameLabeledArrayImplementation) -> 
     array1 = create_array(values1, labels, implementation)
     array2 = create_array(values2, labels, implementation)
 
-    result = array1 << array2  # type: ignore
+    result = array1 << array2
 
     assert_array_shape_equal(result, (2, 2))
     assert_array_values_equal(result, values1 << values2)
@@ -349,7 +349,7 @@ def test_bitwise_right_shift(implementation: FrameLabeledArrayImplementation) ->
     array1 = create_array(values1, labels, implementation)
     array2 = create_array(values2, labels, implementation)
 
-    result = array1 >> array2  # type: ignore
+    result = array1 >> array2
 
     assert_array_shape_equal(result, (2, 2))
     assert_array_values_equal(result, values1 >> values2)
@@ -369,7 +369,7 @@ def test_less_than(implementation: FrameLabeledArrayImplementation) -> None:
     array1 = create_array(values1, labels, implementation)
     array2 = create_array(values2, labels, implementation)
 
-    result = array1 < array2  # type: ignore
+    result = array1 < array2
 
     assert_array_shape_equal(result, (2, 2))
     assert_array_values_equal(result, values1 < values2)
@@ -384,7 +384,7 @@ def test_less_equal(implementation: FrameLabeledArrayImplementation) -> None:
     array1 = create_array(values1, labels, implementation)
     array2 = create_array(values2, labels, implementation)
 
-    result = array1 <= array2  # type: ignore
+    result = array1 <= array2
 
     assert_array_shape_equal(result, (2, 2))
     assert_array_values_equal(result, values1 <= values2)
@@ -399,7 +399,7 @@ def test_greater_than(implementation: FrameLabeledArrayImplementation) -> None:
     array1 = create_array(values1, labels, implementation)
     array2 = create_array(values2, labels, implementation)
 
-    result = array1 > array2  # type: ignore
+    result = array1 > array2
 
     assert_array_shape_equal(result, (2, 2))
     assert_array_values_equal(result, values1 > values2)
@@ -414,7 +414,7 @@ def test_greater_equal(implementation: FrameLabeledArrayImplementation) -> None:
     array1 = create_array(values1, labels, implementation)
     array2 = create_array(values2, labels, implementation)
 
-    result = array1 >= array2  # type: ignore
+    result = array1 >= array2
 
     assert_array_shape_equal(result, (2, 2))
     assert_array_values_equal(result, values1 >= values2)
@@ -429,7 +429,7 @@ def test_equal_comparison(implementation: FrameLabeledArrayImplementation) -> No
     array1 = create_array(values1, labels, implementation)
     array2 = create_array(values2, labels, implementation)
 
-    result = array1 == array2  # type: ignore
+    result = array1 == array2
 
     assert_array_shape_equal(result, (2, 2))
     assert_array_values_equal(result, values1 == values2)
@@ -444,7 +444,7 @@ def test_not_equal_comparison(implementation: FrameLabeledArrayImplementation) -
     array1 = create_array(values1, labels, implementation)
     array2 = create_array(values2, labels, implementation)
 
-    result = array1 != array2  # type: ignore
+    result = array1 != array2
 
     assert_array_shape_equal(result, (2, 2))
     assert_array_values_equal(result, values1 != values2)
@@ -470,7 +470,7 @@ def test_alignment_before_operation(
     array1 = create_array(values1, labels1, implementation)
     array2 = create_array(values2, labels2, implementation)
 
-    result = array1 + array2  # type: ignore
+    result = array1 + array2
 
     # Result should be aligned to array1's order
     assert_array_shape_equal(result, (2, 2))
@@ -502,7 +502,7 @@ def test_chained_arithmetic(implementation: FrameLabeledArrayImplementation) -> 
     array1 = create_array(values1, labels, implementation)
     array2 = create_array(values2, labels, implementation)
 
-    result = array1 + array2 * 2.0  # type: ignore
+    result = array1 + array2 * 2.0
 
     assert_array_shape_equal(result, (2, 2))
     assert_array_values_equal(result, values1 + values2 * 2.0)
@@ -519,7 +519,7 @@ def test_mixed_array_and_scalar_operations(
     array1 = create_array(values1, labels, implementation)
     array2 = create_array(values2, labels, implementation)
 
-    result = (array1 + 5.0) * (array2 - 1.0)  # type: ignore
+    result = (array1 + 5.0) * (array2 - 1.0)
 
     assert_array_shape_equal(result, (2, 2))
     assert_array_values_equal(result, (values1 + 5.0) * (values2 - 1.0))

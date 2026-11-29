@@ -2,15 +2,16 @@ from __future__ import annotations
 
 import operator
 from collections.abc import Callable
-from typing import TYPE_CHECKING, TypeAlias
+from typing import TYPE_CHECKING, Any
 
 from polder.config import auto_align
 from polder.eager._narwhals_df_equals import narwhals_df_equals
 from polder.eager.align import align
 from polder.eager.value_array import array_equal
+from polder.protocols.value_array import Scalar
 
 if TYPE_CHECKING:
-    from polder.eager.array import SomeEagerFrameLabeledArray
+    from polder.eager.array import AnyEagerFrameLabeledArray
 
 __all__ = [
     "equals",
@@ -35,7 +36,7 @@ __all__ = [
 ]
 
 
-def equals(a: SomeEagerFrameLabeledArray, b: SomeEagerFrameLabeledArray) -> bool:
+def equals[ArrayT: AnyEagerFrameLabeledArray](a: ArrayT, b: ArrayT) -> bool:
     if type(a) is not type(b):
         return False
 
@@ -45,18 +46,15 @@ def equals(a: SomeEagerFrameLabeledArray, b: SomeEagerFrameLabeledArray) -> bool
     )
 
 
-Scalar: TypeAlias = int | float | complex | bool
-
-
-def _generate_binop(op: Callable):
-    def _perform_binop(
-        left: SomeEagerFrameLabeledArray | Scalar,
-        right: SomeEagerFrameLabeledArray | Scalar,
+def _generate_binop(op: Callable[[Any, Any], Any]):
+    def _perform_binop[ArrayT: AnyEagerFrameLabeledArray](
+        left: ArrayT | Scalar,
+        right: ArrayT | Scalar,
         /,
-    ) -> SomeEagerFrameLabeledArray:
+    ) -> ArrayT:
         from polder.eager.array import EagerFrameLabeledArray
 
-        def upcast_scalar(ref_array: SomeEagerFrameLabeledArray, scalar: Scalar):
+        def upcast_scalar(ref_array: ArrayT, scalar: Scalar) -> ArrayT:
             xp = ref_array.array_namespace
             labels = tuple(None for _ in ref_array._labels)
             values = xp.full((1,) * len(labels), scalar)
@@ -82,7 +80,7 @@ def _generate_binop(op: Callable):
         should_align = auto_align()
         left_array, right_array = align(
             left_array, right_array, check_only=not should_align
-        )  # type: ignore[assignment]
+        )
         labels = tuple(
             l1 if l1 is not None else l2
             for l1, l2 in zip(left_array._labels, right_array._labels, strict=True)
@@ -93,10 +91,7 @@ def _generate_binop(op: Callable):
     return _perform_binop
 
 
-def matmul(
-    left: SomeEagerFrameLabeledArray,
-    right: SomeEagerFrameLabeledArray,
-) -> SomeEagerFrameLabeledArray:
+def matmul[ArrayT: AnyEagerFrameLabeledArray](left: ArrayT, right: ArrayT) -> ArrayT:
     """Matrix multiplication of two labeled arrays.
 
     Performs matrix multiplication on the values and handles labels appropriately.
@@ -107,7 +102,7 @@ def matmul(
     left, right = align(left, right, axes=((-1, 0),))
 
     # Perform matrix multiplication on values.
-    result_values = left._values @ right._values
+    result_values = left.array_namespace.matmul(left._values, right._values)
 
     # Construct result labels: all but last from left, all but first from right.
     result_labels = tuple(list(left._labels[:-1]) + list(right._labels[1:]))

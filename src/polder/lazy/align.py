@@ -1,37 +1,32 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
-from typing import TYPE_CHECKING, Generic, NamedTuple, TypeAlias
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 import narwhals as nw
-import narwhals.typing as nwt
 
 from polder.utils.orderedset import orderedset
 
 if TYPE_CHECKING:
-    from polder.lazy.array import (
-        ExternalFrameType,
-        InternalFrameType,
-        LazyFrameLabeledArray,
-    )
+    from polder.lazy.array import LazyFrameLabeledArray
 
 
-AxisNumbers: TypeAlias = tuple[int, ...]
+type AxisNumbers = tuple[int, ...]
 """A set of axes to align over the provided arrays."""
 
 
-class AlignmentResults(Generic[nwt.FrameT], NamedTuple):
-    labels: tuple[nwt.FrameT, ...]
+class AlignmentResults[FrameT: (nw.DataFrame[Any], nw.LazyFrame[Any])](NamedTuple):
+    labels: tuple[FrameT, ...]
     """Contains the labels for each axis after alignment."""
-    value_index_mappings: tuple[nwt.FrameT | None, ...]
+    value_index_mappings: tuple[FrameT | None, ...]
     """Contains a two-column frame (`__old_index` and `__index`) that shows how
     the values should be reordered for each axis. `None` means no reordering is
     necessary."""
 
 
-def _align_labels(
-    label_frames: Sequence[nwt.FrameT],
-) -> AlignmentResults[nwt.FrameT]:
+def _align_labels[FrameT: (nw.DataFrame[Any], nw.LazyFrame[Any])](
+    label_frames: Sequence[FrameT],
+) -> AlignmentResults[FrameT]:
     # If there is only one frame, nothing to do.
     if len(label_frames) == 1:
         return AlignmentResults(tuple(label_frames[:1]), (None,))
@@ -55,8 +50,8 @@ def _align_labels(
         return AlignmentResults(tuple(label_frames), (None,) * len(label_frames))
 
     # The set of aligned labels is given by the first frame.
-    labels: list[nwt.FrameT] = [label_frames[0].select("__index", *label_columns)]
-    value_index_mappings: list[nwt.FrameT | None] = [None]
+    labels: list[FrameT] = [label_frames[0].select("__index", *label_columns)]
+    value_index_mappings: list[FrameT | None] = [None]
     # Then, each subsequent frame can deduce an index mapping by joining onto
     # this frame.
     reference_labels = labels[0]
@@ -70,11 +65,14 @@ def _align_labels(
     return AlignmentResults(tuple(labels), tuple(value_index_mappings))
 
 
-def align(
-    *arrays: LazyFrameLabeledArray[ExternalFrameType, InternalFrameType],
+def align[
+    ExternalFrameT: nw.DataFrame[Any],
+    InternalFrameT: (nw.LazyFrame[Any], nw.DataFrame[Any]),
+](
+    *arrays: LazyFrameLabeledArray[ExternalFrameT, InternalFrameT],
     axes: Iterable[AxisNumbers] | None = None,
     check_only: bool = False,
-) -> tuple[LazyFrameLabeledArray[ExternalFrameType, InternalFrameType], ...]:
+) -> tuple[LazyFrameLabeledArray[ExternalFrameT, InternalFrameT], ...]:
     """Alignment for lazy arrays. Note that for lazy arrays, there is no way to
     check the alignment other than to attempt it and observe it failing when
     executed, so `check_only` has no effect and alignment is always
@@ -106,7 +104,7 @@ def align(
     # Align every set of axes one-by-one.
     for axis in axes:
         # Collect alignable label frames.
-        alignable_label_frames: list[InternalFrameType] = []
+        alignable_label_frames: list[InternalFrameT] = []
         # Contains (array_idx, axis_idx) for each alignable label frame.
         alignable_label_frame_positions: list[tuple[int, int]] = []
 
@@ -146,11 +144,7 @@ def align(
                         values
                         .rename({value_idx_col: "__old_index"})
                         .join(
-                            # For some reason, the type checker cannot deduce
-                            # that both these frames are of the same type,
-                            # though `reveal_type` shows
-                            # `InternalFrameType@align` for both. What gives?
-                            value_idx_mapping.rename({"__index": value_idx_col}),  # type: ignore
+                            value_idx_mapping.rename({"__index": value_idx_col}),
                             on="__old_index",
                             how="left",
                         )
@@ -171,7 +165,6 @@ def align(
                             axis=nw.lit(axis_idx, reference_shape_schema["axis"])
                         ),
                     ],
-                    how="vertical",
                 ).unique()
 
     return tuple(

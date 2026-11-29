@@ -1,0 +1,66 @@
+"""Checks of the types that the public functions return.
+
+`ty` checks the `assert_type` calls in CI, and pytest runs the functions so that each
+call is also valid at runtime."""
+
+from typing import Any, assert_type
+
+import jax
+import narwhals as nw
+import numpy as np
+import polars as pl
+
+import polder as pld
+from polder.eager.array import EagerFrameLabeledArray
+from polder.lazy.array import LazyFrameLabeledArray
+
+type NumpyArray = np.ndarray[tuple[Any, ...], np.dtype[Any]]
+type PolarsLabels = nw.DataFrame[pl.DataFrame]
+
+LABELS = pl.DataFrame({"i": [0, 1]})
+NUMPY_VALUES: np.ndarray = np.zeros(2)
+JAX_VALUES: jax.Array = jax.numpy.zeros(2)
+
+
+def test_eager_numpy_creation():
+    array = pld.from_values_and_labels(NUMPY_VALUES, [LABELS])
+    assert_type(array, EagerFrameLabeledArray[PolarsLabels, NumpyArray])
+
+
+def test_eager_jax_creation():
+    array = pld.from_values_and_labels(JAX_VALUES, [LABELS])
+    assert_type(array, EagerFrameLabeledArray[PolarsLabels, jax.Array])
+
+
+def test_lazy_creation():
+    array = pld.from_values_and_labels(NUMPY_VALUES, [LABELS], implementation=pld.LAZY)
+    assert_type(array, LazyFrameLabeledArray[PolarsLabels, nw.LazyFrame[pl.LazyFrame]])
+
+
+def test_values_accessors():
+    array = pld.from_values_and_labels(NUMPY_VALUES, [LABELS])
+    assert_type(array.values(), NumpyArray)
+    assert_type(array.values[0], NumpyArray)
+
+
+def test_label_and_shape_accessors():
+    array = pld.from_values_and_labels(NUMPY_VALUES, [LABELS])
+    assert_type(array.labels(), tuple[PolarsLabels | None, ...])
+    assert_type(array.labels(0), PolarsLabels | None)
+    assert_type(array.shape(), tuple[int, ...])
+
+
+def test_conversion():
+    eager = pld.from_values_and_labels(NUMPY_VALUES, [LABELS])
+    lazy = pld.convert(eager, implementation=pld.LAZY)
+    assert_type(lazy, LazyFrameLabeledArray[PolarsLabels, nw.LazyFrame[pl.LazyFrame]])
+    back = pld.convert(lazy, implementation=pld.EAGER)
+    assert_type(back, EagerFrameLabeledArray[PolarsLabels, NumpyArray])
+    same = pld.convert(eager, implementation=pld.EAGER)
+    assert_type(same, EagerFrameLabeledArray[PolarsLabels, NumpyArray])
+
+
+def test_pivot_keeps_the_array_type():
+    array = pld.from_values_and_labels(NUMPY_VALUES, [LABELS])
+    pivoted = array.pivot(axis_labels_to_pivot={0: ["i"]})
+    assert_type(pivoted, EagerFrameLabeledArray[PolarsLabels, NumpyArray])

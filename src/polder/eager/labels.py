@@ -1,10 +1,10 @@
 from polder.eager._narwhals_df_equals import narwhals_df_equals
-from polder.protocols.array import LabelFrameType
+from polder.protocols.array import AnyDataFrame
 
 
-class Labels(tuple[LabelFrameType | None, ...]):
-    def __eq__(self, other) -> bool:
-        if type(other) is not type(self):
+class Labels[LabelFrameT: AnyDataFrame](tuple[LabelFrameT | None, ...]):
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, Labels):
             return False
 
         for l1, l2 in zip(self, other, strict=True):
@@ -22,7 +22,7 @@ class Labels(tuple[LabelFrameType | None, ...]):
     def __hash__(self) -> int:
         # No good hash function yet, for now we use a very simple hash one
         # with a lot of collisions.
-        def hash_labels(axis_labels: LabelFrameType | None):
+        def hash_labels(axis_labels: LabelFrameT | None):
             if axis_labels is None:
                 return None
 

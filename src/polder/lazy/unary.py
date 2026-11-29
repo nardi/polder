@@ -8,7 +8,7 @@ import narwhals as nw
 from narwhals import Expr
 
 if TYPE_CHECKING:
-    from polder.lazy.array import SomeLazyFrameLabeledArray
+    from polder.lazy.array import AnyLazyFrameLabeledArray
 
 __all__ = [
     "pos",
@@ -42,7 +42,7 @@ def _generate_unop(
     """Generates a unary operation by applying a Narwhals expression
     transformation to the `value` column of the lazy array's `values` frame."""
 
-    def _perform_unop(arr: SomeLazyFrameLabeledArray, /) -> SomeLazyFrameLabeledArray:
+    def _perform_unop[ArrayT: AnyLazyFrameLabeledArray](arr: ArrayT, /) -> ArrayT:
         values = arr._values.with_columns(op(nw.col("value")).alias("value"))
         return type(arr)(
             arr._indexed_labels, values, arr._shape, arr._n_dims, arr._frame_ns

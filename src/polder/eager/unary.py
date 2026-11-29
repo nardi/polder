@@ -2,13 +2,12 @@ from __future__ import annotations
 
 import operator
 from collections.abc import Callable
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
-from polder.eager.value_array import SomeValueArray, ValueArrayNamespace
-from polder.protocols.array import LabelFrameType
+from polder.protocols.value_array import ValueNamespace
 
 if TYPE_CHECKING:
-    from polder.eager.array import EagerFrameLabeledArray
+    from polder.eager.array import AnyEagerFrameLabeledArray
 
 __all__ = [
     "pos",
@@ -54,18 +53,13 @@ __all__ = [
 
 
 def _generate_unop(
-    op_generator: Callable[
-        [ValueArrayNamespace[SomeValueArray]],
-        Callable[[SomeValueArray], SomeValueArray],
-    ],
+    op_generator: Callable[[ValueNamespace[Any]], Callable[[Any], Any]],
 ):
     """Generates a unary operation by selecting the corresponding operation from
     the value array namespace, and wrapping the result in the frame labeled
     array type."""
 
-    def _perform_unop(
-        arr: EagerFrameLabeledArray[LabelFrameType, SomeValueArray], /
-    ) -> EagerFrameLabeledArray[LabelFrameType, SomeValueArray]:
+    def _perform_unop[ArrayT: AnyEagerFrameLabeledArray](arr: ArrayT, /) -> ArrayT:
         xp = arr.array_namespace
         op = op_generator(xp)
         values = op(arr._values)
