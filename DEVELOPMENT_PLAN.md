@@ -58,7 +58,7 @@ request is the branch of the previous stage. A stage is complete when its tests 
 | 11    | `add-backend-matrix`               | `add-lazy-function-parity`         | [#12](https://github.com/nardi/polder/pull/12) | Complete |
 | 12    | `add-indexed-array`                | `add-backend-matrix`               | [#13](https://github.com/nardi/polder/pull/13) | Complete |
 | 13    | `add-deferred-array`               | `add-indexed-array`                | [#14](https://github.com/nardi/polder/pull/14) | Complete |
-| 14    | `add-numpy-protocols`              | `add-deferred-array`               | PR                                             | Complete |
+| 14    | `add-numpy-protocols`              | `add-deferred-array`               | [#15](https://github.com/nardi/polder/pull/15) | Complete |
 
 ### Stage 0
 
