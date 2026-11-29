@@ -18,6 +18,7 @@ import polder.eager.data_types as data_types
 import polder.eager.difference as difference
 import polder.eager.like as like
 import polder.eager.map as map_module
+import polder.eager.products as products
 import polder.eager.reductions as reductions
 import polder.eager.unary as unary
 import polder.operations.align as operation_align
@@ -466,4 +467,5 @@ reductions.register_operations(EagerFrameLabeledArray)
 axes.register_operations(EagerFrameLabeledArray)
 combine.register_operations(EagerFrameLabeledArray)
 difference.register_operations(EagerFrameLabeledArray)
+products.register_operations(EagerFrameLabeledArray)
 operation_align.register(EagerFrameLabeledArray, align)

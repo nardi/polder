@@ -142,3 +142,12 @@ def test_axis_and_combining_functions():
 def test_diff_keeps_the_array_type():
     array = pld.from_values_and_labels(NUMPY_VALUES, [LABELS])
     assert_type(pld.diff(array, n=2), EagerFrameLabeledArray[PolarsLabels, NumpyArray])
+
+
+def test_products_keep_the_array_type():
+    matrix_values: np.ndarray = np.zeros((2, 2))
+    array = pld.from_values_and_labels(matrix_values, [LABELS, LABELS])
+    expected = EagerFrameLabeledArray[PolarsLabels, NumpyArray]
+    assert_type(pld.matmul(array, array), expected)
+    assert_type(pld.tensordot(array, array, axes=1), expected)
+    assert_type(pld.vecdot(array, array), expected)

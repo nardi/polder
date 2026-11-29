@@ -163,6 +163,17 @@ class ValueNamespace[ArrayT: ValueArray](Protocol):
         self, x: ArrayT, /, *, axis: int | tuple[int, ...] | None = None
     ) -> ArrayT: ...
 
+    def tensordot(
+        self,
+        x1: ArrayT,
+        x2: ArrayT,
+        /,
+        *,
+        axes: int | tuple[list[int], list[int]] = 2,
+    ) -> ArrayT: ...
+
+    def vecdot(self, x1: ArrayT, x2: ArrayT, /, *, axis: int = -1) -> ArrayT: ...
+
     def diff(self, x: ArrayT, /, *, axis: int = -1, n: int = 1) -> ArrayT: ...
 
     def moveaxis(

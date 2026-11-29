@@ -51,6 +51,7 @@ request is the branch of the previous stage. A stage is complete when its tests 
 | 4     | `add-reductions`                   | `add-elementwise-functions`        | [#5](https://github.com/nardi/polder/pull/5) | Complete |
 | 5     | `add-axis-manipulation`            | `add-reductions`                   | [#6](https://github.com/nardi/polder/pull/6) | Complete |
 | 6     | `add-diff-function`                | `add-axis-manipulation`            | [#7](https://github.com/nardi/polder/pull/7) | Complete |
+| 7     | `add-linear-algebra`               | `add-diff-function`                | [#8](https://github.com/nardi/polder/pull/8) | Complete |
 
 ### Stage 0
 
@@ -249,6 +250,22 @@ axis is sorted already. The three case table entries use `build_labels` and
 `n=0` returns the same array, and an `n` that is larger than the axis gives an axis of
 size 0. The Hypothesis test in `tests/operations/test_diff.py` checks the invariance
 under the stored order.
+
+### Stage 7
+
+`matmul`, `tensordot` and `vecdot` are in the eager implementation, in
+`polder/eager/products.py`. This completes the eager implementation of the plan. The
+lazy implementation has none of the functions of the stages 3 to 7 except the function
+forms of its operators. The suite has 2359 passing and 73 skipped tests.
+
+The implementation differs from the text of [Stage 7](#stage-7-linear-algebra) in two
+places. `matmul` is also a function, `pld.matmul`, with the case table entries of its
+operator and its function form. `vecdot` passes the axis from the end to the array
+namespace, because the array API accepts a negative axis only.
+
+The eager implementation is now the reference for the label rules. The next stages are
+the lazy stages 8 to 11, which need the internal structure of
+[Stage 8](#stage-8-internal-structure) first.
 
 ## Goals from the README
 

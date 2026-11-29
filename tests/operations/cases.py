@@ -163,16 +163,22 @@ def _binary_cases() -> list[Case]:
             ("s", "r", "c"),
         ),
     }
+    # Each product has its operator and its function form.
     cases += [
         Case(
-            name=name,
-            function=operator.matmul,
+            name=f"{prefix}{name}",
+            covers="matmul",
+            function=function,
             reference=np.matmul,
             arity=2,
             domain="positive",
             shapes=shapes,
             axes=axes,
             result_axes=result_axes,
+        )
+        for prefix, function in (
+            ("operator_", operator.matmul),
+            ("function_", pld.matmul),
         )
         for name, (shapes, axes, result_axes) in matmul_shapes.items()
     ]
@@ -500,6 +506,67 @@ def _axis_cases() -> list[Case]:
     ]
 
 
+def _product_cases() -> list[Case]:
+    """`tensordot` and `vecdot`."""
+    return [
+        Case(
+            name="tensordot_last_axes",
+            covers="tensordot",
+            function=lambda x, y: pld.tensordot(x, y, axes=2),
+            reference=lambda x, y: np.tensordot(x, y, axes=2),
+            arity=2,
+            domain="positive",
+            shapes=((2, 3, 4), (3, 4, 5)),
+            axes=(("a", "b", "c"), ("b", "c", "d")),
+            result_axes=("a", "d"),
+        ),
+        Case(
+            name="tensordot_pairs",
+            covers="tensordot",
+            function=lambda x, y: pld.tensordot(x, y, axes=((0,), (1,))),
+            reference=lambda x, y: np.tensordot(x, y, axes=((0,), (1,))),
+            arity=2,
+            domain="positive",
+            shapes=((2, 3), (4, 2)),
+            axes=(("a", "b"), ("c", "a")),
+            result_axes=("b", "c"),
+        ),
+        Case(
+            name="tensordot_outer_product",
+            covers="tensordot",
+            function=lambda x, y: pld.tensordot(x, y, axes=0),
+            reference=lambda x, y: np.tensordot(x, y, axes=0),
+            arity=2,
+            domain="positive",
+            shapes=((2, 3), (4,)),
+            axes=(("a", "b"), ("c",)),
+            result_axes=("a", "b", "c"),
+        ),
+        Case(
+            name="vecdot_last_axis",
+            covers="vecdot",
+            function=pld.vecdot,
+            reference=np.vecdot,
+            arity=2,
+            domain="positive",
+            shapes=((2, 3, 4), (2, 3, 4)),
+            axes=(("a", "b", "c"), ("a", "b", "c")),
+            result_axes=("a", "b"),
+        ),
+        Case(
+            name="vecdot_first_axis",
+            covers="vecdot",
+            function=lambda x, y: pld.vecdot(x, y, axis=0),
+            reference=lambda x, y: np.vecdot(x, y, axis=0),  # ty: ignore[no-matching-overload]
+            arity=2,
+            domain="positive",
+            shapes=((2, 3, 4), (2, 3, 4)),
+            axes=(("a", "b", "c"), ("a", "b", "c")),
+            result_axes=("b", "c"),
+        ),
+    ]
+
+
 def _diff_cases() -> list[Case]:
     """`diff` needs label columns that have a difference, so the axis that is differenced
     has integer columns only."""
@@ -611,6 +678,7 @@ CASES: list[Case] = (
     + _accessor_cases()
     + _axis_cases()
     + _diff_cases()
+    + _product_cases()
     + _reduction_cases()
     + _position_and_cumulative_cases()
 )
