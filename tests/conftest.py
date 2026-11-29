@@ -3,16 +3,30 @@ from dataclasses import dataclass
 import narwhals as nw
 import pytest
 
+from polder.indexed import override_min_chunk_length
+
 from .utils import ValueArrayType
 
 
 @pytest.fixture(
-    params=[ValueArrayType.NUMPY, ValueArrayType.JAX, ValueArrayType.STRICT],
+    params=[
+        ValueArrayType.NUMPY,
+        ValueArrayType.JAX,
+        ValueArrayType.STRICT,
+        ValueArrayType.INDEXED,
+    ],
     scope="package",
 )
 def value_array_type(request):
     """Fixture that is parametrized on all array types."""
     return request.param
+
+
+@pytest.fixture(autouse=True)
+def keep_short_chunks():
+    """Keep the chunks of `IndexedArray` in small test arrays."""
+    with override_min_chunk_length(0):
+        yield
 
 
 @dataclass(frozen=True)
