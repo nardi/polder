@@ -55,6 +55,7 @@ request is the branch of the previous stage. A stage is complete when its tests 
 | 8     | `fix-lazy-internal-structure`      | `add-linear-algebra`               | [#9](https://github.com/nardi/polder/pull/9)   | Complete |
 | 9     | `add-lazy-protocol-parity`         | `fix-lazy-internal-structure`      | [#10](https://github.com/nardi/polder/pull/10) | Complete |
 | 10    | `add-lazy-function-parity`         | `add-lazy-protocol-parity`         | [#11](https://github.com/nardi/polder/pull/11) | Complete |
+| 11    | `add-backend-matrix`               | `add-lazy-function-parity`         | PR_PLACEHOLDER                                 | Complete |
 
 ### Stage 0
 
@@ -403,6 +404,48 @@ DuckDB gives the same results as Polars for the functions that were tried by han
 test `test_axis_functions_give_the_same_result_in_duckdb` covers eight of them. The
 limits that remain are in the guide on lazy arrays. The stage 11 matrix has to run the
 whole case table on DuckDB.
+
+### Stage 11
+
+The fixture `frame_backend` in `tests/conftest.py` has four values: Polars, pandas and
+PyArrow label frames, and Polars label frames with DuckDB as the lazy engine. The shared
+tests in `tests/operations/test_cases.py` use it in two ways. `test_reference_lazy` runs
+each lazy case for each value, with the plans evaluated at the end and at each step.
+`test_reference_label_frames` runs the eager case table with each type of label frame.
+The suite has 4523 passing tests and 260 skipped tests.
+
+The matrix showed seven causes of failures, and the implementation corrects them as
+follows.
+
+1. Narwhals defines `&`, `|` and `~` for booleans only. DuckDB treated integers as
+   booleans, and PyArrow had no kernel for integers. The functions `bitwise_and`,
+   `bitwise_or`, `bitwise_xor` and `bitwise_invert` are native expressions of DuckDB and
+   PyArrow, and they apply to integer operands only. Other backends use the operator.
+2. The operator `//` of DuckDB rounds integer quotients toward zero and does not round
+   floating point quotients. DuckDB has the native expressions `floor_divide_integers`
+   and `floor_divide_floats`.
+3. `polder/lazy/native/pandas.py` and `polder/lazy/native/pyarrow.py` contain the
+   functions of the stage 9 modules. An expression is a function of the frame that
+   returns a column. `apply_to_columns` wraps the result as a lazy frame again, because
+   Narwhals wraps a pandas frame and a PyArrow table as an eager frame.
+4. The aggregations of PyArrow must be plain functions of one column. `NanAwareExtremum`
+   counts the NaN values in a second column. The products of `matmul` and `tensordot`
+   are a column before the sum, and the casts follow the aggregation.
+5. A pandas column has one marker for NaN and for a null value, so the check for null
+   values in `values` does not apply to pandas frames. A null value that an operation
+   creates is returned as NaN.
+6. The frames of `diff` on pandas changed the type of an integer label column to
+   floating point, and `max_horizontal` changed the type of the size. Both are cast back
+   to an integer type.
+7. A window function with partitions is not supported on PyArrow tables in Narwhals
+   2.18.1. `cumulative_sum`, `cumulative_prod` and `diff` of an array with more than one
+   dimension raise `NotImplementedError`, and `LAZY_BACKEND_LIMITS` in
+   `tests/operations/cases.py` records this. The two tests for a backend without native
+   expressions now remove the native module of pandas with `monkeypatch`.
+
+The two plans that raised a `BinderException` on DuckDB in the stage 8 measurements do
+not occur in the case table any more. The cross join of the outer product and the cross
+joins of the reductions pass.
 
 ## Goals from the README
 
