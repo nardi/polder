@@ -62,8 +62,18 @@ def diff[ArrayT: AnyLazyFrameLabeledArray](
         new_labels = new_labels.with_columns(*[
             nw.col(name).diff().over(order_by="__rank") for name in columns
         ])
-    new_labels = new_labels.filter(nw.col("__rank") >= n).select(
-        *columns, (nw.col("__rank") - n).cast(INDEX_DTYPE).alias("__index")
+    # The first row of each application is null, and a backend that has no null for
+    # integers (pandas) changes the type of the column to floating point. The rows with a
+    # null are removed, so the integer type can return.
+    restored = [
+        nw.col(name).cast(schema[name]) if schema[name].is_integer() else nw.col(name)
+        for name in columns
+    ]
+    new_labels = (
+        new_labels
+        .filter(nw.col("__rank") >= n)
+        .with_columns(*restored)
+        .select(*columns, (nw.col("__rank") - n).cast(INDEX_DTYPE).alias("__index"))
     )
 
     column = f"__index{axis}"
@@ -92,7 +102,7 @@ def diff[ArrayT: AnyLazyFrameLabeledArray](
     shape = array._shape.with_columns(
         nw
         .when(nw.col("axis") == axis)
-        .then(nw.max_horizontal(nw.col("size") - n, nw.lit(0)))
+        .then(nw.max_horizontal(nw.col("size") - n, nw.lit(0)).cast(INDEX_DTYPE))
         .otherwise(nw.col("size"))
         .alias("size")
     )

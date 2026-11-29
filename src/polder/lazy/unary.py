@@ -76,6 +76,27 @@ def _generate_unop(
     return _perform_unop
 
 
+def _generate_integer_unop(
+    op: Callable[[nw.Expr], nw.Expr], numpy_function: Callable[..., Any], name: str
+):
+    """Generate a unary operation that uses the native expression `name` for integers, on
+    a backend that has the expression. Other cases use the expression `op`. See
+    `_generate_integer_binop`."""
+
+    def _perform_unop[ArrayT: AnyLazyFrameLabeledArray](arr: ArrayT, /) -> ArrayT:
+        schema = arr._values.collect_schema()
+        dtype = numpy_dtype(schema["value"])
+        if schema["value"].is_integer() and native_function(arr._values, name):
+            values = apply_to_value(arr._values, name)
+        else:
+            values = arr._values.with_columns(op(nw.col("value")).alias("value"))
+        expression = cast_like_numpy(nw.col("value"), numpy_function, dtype)
+        return arr._replace(_values=values.with_columns(expression.alias("value")))
+
+    _perform_unop.__name__ = name
+    return _perform_unop
+
+
 def _generate_native_unop(
     name: str,
     numpy_function: Callable[..., Any],
@@ -106,7 +127,7 @@ def _generate_native_unop(
 pos = _generate_unop(lambda e: e, np.positive)
 neg = _generate_unop(lambda e: nw.lit(0) - e, np.negative)
 abs_ = _generate_unop(Expr.abs, np.abs)
-invert = _generate_unop(operator.invert, np.invert)
+invert = _generate_integer_unop(operator.invert, np.invert, "bitwise_invert")
 
 # Trigonometric functions (only cos and sin are available in Narwhals Expr)
 cos = _generate_unop(Expr.cos, np.cos)
@@ -130,7 +151,7 @@ sqrt = _generate_unop(Expr.sqrt, np.sqrt)
 square = _generate_unop(lambda e: e**2, np.square)
 
 # Bitwise functions
-bitwise_invert = _generate_unop(operator.invert, np.invert)
+bitwise_invert = _generate_integer_unop(operator.invert, np.invert, "bitwise_invert")
 
 # Logical and classification functions
 isfinite = _generate_unop(Expr.is_finite, np.isfinite)

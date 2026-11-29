@@ -73,7 +73,9 @@ higher-dimensional array, use `from_values_and_labels`, or reshape with
 By default, the lazy frames have the lazy type of the backend of the label frames. For
 example, Polars label frames give Polars LazyFrames. Pass `lazy_backend` to
 `from_values_and_labels`, `from_frame` or `convert` to select another engine, such as
-`"duckdb"`. The `labels` method still returns frames of the original backend.
+`"duckdb"`. The `labels` method still returns frames of the original backend. The tests
+run the functions with Polars, pandas and PyArrow label frames, and with DuckDB as the
+engine.
 
 ```{.python continuation}
 array = pld.from_values_and_labels(
@@ -158,8 +160,12 @@ These functions raise `NotImplementedError` on lazy arrays. If you need one,
 
 - `nextafter` and `map_elementwise`, because they need an array library.
 - Functions on complex values, because the long format has one real column of values.
-- A function that has no Narwhals expression on a backend other than Polars and DuckDB. This
-  holds for `tan`, `atan2` and a few more. The error names the backend.
+- A function that has no Narwhals expression on a backend without native expressions.
+  Polars, DuckDB, pandas and PyArrow have them. This holds for `tan`, `atan2`, `prod` and
+  a few more. The error names the backend.
+- `cumulative_sum`, `cumulative_prod` and `diff` on PyArrow label frames, for an array with
+  more than one dimension. Narwhals does not support a window function with partitions on
+  a PyArrow table. An array with one dimension works.
 
 Some results differ from the eager implementation in an edge case.
 
@@ -167,6 +173,8 @@ Some results differ from the eager implementation in an edge case.
 - `copysign` does not use the sign of a negative zero.
 - DuckDB raises its own error for `tan` of an infinite value, and for `std` of values that
   contain NaN.
+- With pandas label frames, a lazy array cannot tell a null value from NaN, because a pandas
+  column has one marker for both. A null value that an operation creates is returned as NaN.
 
 Some conditions depend on the values or the labels, so a lazy array cannot check them
 when you call the function. The error is raised when the array is computed instead. This holds

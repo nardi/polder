@@ -9,8 +9,9 @@ import numpy as np
 
 import polder.operations.binary as operation_module
 import polder.operations.dispatch as dispatch
+from polder.lazy.dtypes import narwhals_dtype, numpy_dtype, result_dtype
 from polder.lazy.elementwise import elementwise
-from polder.lazy.native import apply_to_columns
+from polder.lazy.native import apply_to_columns, native_function
 from polder.protocols.value_array import Scalar
 
 if TYPE_CHECKING:
@@ -34,6 +35,51 @@ def _generate_binop(
         # returns `NotImplemented`.
         return elementwise([left, right], lambda e: op(*e), numpy_function)
 
+    return _perform_binop
+
+
+def _generate_integer_binop(
+    op: Callable[[nw.Expr, nw.Expr], nw.Expr],
+    numpy_function: Callable[..., Any],
+    name: str,
+    other_name: str | None = None,
+):
+    """Generate a binary operation that uses the native expression `name` for integer
+    operands, on a backend that has the expression. Narwhals defines the operators `&`
+    and `|` for booleans, so the backends can differ for integers. The expression
+    `other_name` is the native expression for other operands, and all remaining cases use
+    the expression `op`."""
+
+    def native(frame: Any, columns: list[str]) -> Any:
+        schema = frame.collect_schema()
+        integers = all(schema[column].is_integer() for column in columns)
+        if integers and native_function(frame, name) is not None:
+            # The kernels of a backend can need operands of one data type.
+            dtype = narwhals_dtype(
+                result_dtype(
+                    numpy_function, *[numpy_dtype(schema[column]) for column in columns]
+                )
+            )
+            casted = frame.with_columns(*[
+                nw.col(column).cast(dtype) for column in columns
+            ])
+            return apply_to_columns(casted, name, columns)
+        if (
+            not integers
+            and other_name is not None
+            and native_function(frame, other_name) is not None
+        ):
+            return apply_to_columns(frame, other_name, columns)
+        return frame.with_columns(
+            op(*[nw.col(column) for column in columns]).alias("value")
+        )
+
+    def _perform_binop[ArrayT: AnyLazyFrameLabeledArray](
+        left: ArrayT | Scalar, right: ArrayT | Scalar, /
+    ) -> ArrayT:
+        return elementwise([left, right], None, numpy_function, native=native)
+
+    _perform_binop.__name__ = name
     return _perform_binop
 
 
@@ -62,15 +108,19 @@ add = _generate_binop(operator.add, np.add)
 sub = _generate_binop(operator.sub, np.subtract)
 mul = _generate_binop(operator.mul, np.multiply)
 truediv = _generate_binop(operator.truediv, np.true_divide)
-floordiv = _generate_binop(operator.floordiv, np.floor_divide)
+floordiv = _generate_integer_binop(
+    operator.floordiv, np.floor_divide, "floor_divide_integers", "floor_divide_floats"
+)
 mod = _generate_binop(operator.mod, np.remainder)
 pow = _generate_binop(operator.pow, np.power)
 
 # Bitwise operators
-and_ = _generate_binop(operator.and_, np.bitwise_and)
-or_ = _generate_binop(operator.or_, np.bitwise_or)
+and_ = _generate_integer_binop(operator.and_, np.bitwise_and, "bitwise_and")
+or_ = _generate_integer_binop(operator.or_, np.bitwise_or, "bitwise_or")
 # Narwhals doesn't have xor, lshift and rshift, so we'll have to write them out.
-xor = _generate_binop(lambda a, b: (a | b) & ~(a & b), np.bitwise_xor)
+xor = _generate_integer_binop(
+    lambda a, b: (a | b) & ~(a & b), np.bitwise_xor, "bitwise_xor"
+)
 lshift = _generate_binop(lambda a, b: a * 2**b, np.left_shift)
 rshift = _generate_binop(lambda a, b: a // 2**b, np.right_shift)
 

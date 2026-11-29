@@ -13,6 +13,7 @@ import pytest
 
 import polder as pld
 from polder.exceptions import LabelAlignmentError, UnlabeledAxisError
+from polder.lazy.native import _MODULES as native_modules
 from polder.protocols.implementations import LAZY
 
 
@@ -329,8 +330,10 @@ def test_integer_values_have_the_numpy_data_type_for_sign_and_trunc(evaluation):
         np.testing.assert_array_equal(result, reference(values))
 
 
-def test_a_backend_without_a_native_function_raises_not_implemented():
+def test_a_backend_without_a_native_function_raises_not_implemented(monkeypatch):
     pytest.importorskip("pandas")
+    # Remove the native module of pandas, to get a backend without native expressions.
+    monkeypatch.delitem(native_modules, nw.Implementation.PANDAS)
     labels = [nw.from_native(__import__("pandas").DataFrame({"a": np.arange(3)}))]
     with pld.config.use_eager_evaluation_for_lazy_arrays(True):
         array = pld.from_values_and_labels(

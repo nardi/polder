@@ -88,3 +88,39 @@ def aggregate(
 
 def prod(expression: Expression) -> Expression:
     return FunctionExpression("product", expression)
+
+
+def bitwise_and(left: Expression, right: Expression) -> Expression:
+    return FunctionExpression("&", left, right)
+
+
+def bitwise_or(left: Expression, right: Expression) -> Expression:
+    return FunctionExpression("|", left, right)
+
+
+def bitwise_xor(left: Expression, right: Expression) -> Expression:
+    return FunctionExpression("xor", left, right)
+
+
+def bitwise_invert(expression: Expression) -> Expression:
+    return FunctionExpression("~", expression)
+
+
+def floor_divide_integers(left: Expression, right: Expression) -> Expression:
+    """The division of integers, rounded down.
+
+    The operator `//` of DuckDB rounds toward zero for integers. The quotient is one
+    smaller when the division has a remainder and the signs of the operands differ."""
+    zero = ConstantExpression(0)
+    quotient = left // right
+    inexact = (left % right) != zero
+    differing_signs = (left < zero) != (right < zero)
+    return duckdb.CaseExpression(inexact & differing_signs, quotient - 1).otherwise(
+        quotient
+    )
+
+
+def floor_divide_floats(left: Expression, right: Expression) -> Expression:
+    """The division of floating point numbers, rounded down. The operator `//` of DuckDB
+    does not round a floating point quotient."""
+    return FunctionExpression("floor", left / right)

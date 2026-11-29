@@ -14,6 +14,7 @@ from ..utils import ValueArrayType, cast_value_array
 from .cases import (
     CASES,
     EXCLUDED,
+    LAZY_BACKEND_LIMITS,
     Case,
     make_labels,
     make_result_labels,
@@ -55,6 +56,14 @@ def _assert_labels_equal(result, expected_frames):
     )
 
 
+def _label_contents(array) -> list[dict[str, list] | None]:
+    """The label columns of each axis as lists, or `None` for an unlabeled axis."""
+    return [
+        None if frame is None else frame.to_dict(as_series=False)
+        for frame in array.labels()
+    ]
+
+
 def _case_id(case: Case) -> str:
     return case.name
 
@@ -73,17 +82,61 @@ def test_reference(case: Case, value_array_type):
     _assert_labels_equal(result, make_result_labels(case))
 
 
-@pytest.mark.parametrize("case", [c for c in CASES if c.lazy], ids=_case_id)
-def test_reference_lazy(case: Case):
-    """The lazy implementation gives the same values and labels."""
+@pytest.mark.parametrize("case", CASES, ids=_case_id)
+def test_reference_label_frames(case: Case, frame_backend):
+    """The eager implementation gives the same values and labels for each type of label
+    frame."""
+    if frame_backend.lazy_backend is not None:
+        pytest.skip("The lazy engine does not apply to eager arrays.")
     numpy_values = [
         make_values(_domain(case, i), shape, 0, binary_index=i)
         for i, shape in enumerate(case.shapes)
     ]
     arrays = [
-        pld.from_values_and_labels(values, make_labels(case, i), implementation=LAZY)
+        pld.from_values_and_labels(values, frame_backend.labels(make_labels(case, i)))
         for i, values in enumerate(numpy_values)
     ]
+    result = case.function(*arrays)
+    if case.check_values:
+        _assert_values_close(result.values(), case.reference(*numpy_values))
+    else:
+        assert result.shape() == case.reference(*numpy_values).shape
+    expected = make_result_labels(case)
+    assert _label_contents(result) == [
+        None if frame is None else frame.to_dict(as_series=False) for frame in expected
+    ]
+
+
+@pytest.mark.parametrize("case", [c for c in CASES if c.lazy], ids=_case_id)
+@pytest.mark.parametrize(
+    "eager_frames", [False, True], ids=["lazy-frames", "eager-frames"]
+)
+def test_reference_lazy(case: Case, frame_backend, eager_frames):
+    """The lazy implementation gives the same values and labels, for each type of label
+    frame, each lazy engine, and with the plans evaluated at each step or at the end."""
+    with pld.config.use_eager_evaluation_for_lazy_arrays(eager_frames):
+        _check_lazy_reference(case, frame_backend)
+
+
+def _check_lazy_reference(case: Case, frame_backend):
+    numpy_values = [
+        make_values(_domain(case, i), shape, 0, binary_index=i)
+        for i, shape in enumerate(case.shapes)
+    ]
+    arrays = [
+        pld.from_values_and_labels(
+            values,
+            frame_backend.labels(make_labels(case, i)),
+            implementation=LAZY,
+            **frame_backend.lazy_arguments(),
+        )
+        for i, values in enumerate(numpy_values)
+    ]
+    limits = LAZY_BACKEND_LIMITS.get(frame_backend.label_type, ())
+    if case.name.startswith(limits):
+        with pytest.raises(NotImplementedError, match="PyArrow"):
+            (case.lazy_function or case.function)(*arrays).values()
+        return
     result = (case.lazy_function or case.function)(*arrays)
     if case.check_values:
         _assert_values_close(result.values(), case.reference(*numpy_values))
@@ -91,7 +144,9 @@ def test_reference_lazy(case: Case):
         assert result.shape() == case.reference(*numpy_values).shape
     eager_arrays = [pld.convert(array, implementation=EAGER) for array in arrays]
     expected = case.function(*eager_arrays)
-    assert Labels(result.labels()) == Labels(expected.labels())
+    # The label frames can have another type than the frames of the eager result, so the
+    # comparison uses their contents.
+    assert _label_contents(result) == _label_contents(expected)
     # The data type is the data type of the eager implementation.
     assert result.values().dtype == expected.values().dtype
 

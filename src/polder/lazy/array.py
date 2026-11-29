@@ -292,13 +292,13 @@ class LazyFrameLabeledArray[
         entries = collected["value"]
         total = math.prod(selected_shape)
         # An entry is missing when no row has its position, and a null value is a missing
-        # entry too. A position that more than one row has is a repeated entry.
+        # entry too. A position that more than one row has is a repeated entry. A pandas
+        # column has no null that differs from NaN, so a NaN value is not a missing entry.
         counts = np.bincount(flat, minlength=total)
-        if (
-            len(collected) != total
-            or entries.is_null().any()
-            or (len(counts) and counts.max() > 1)
-        ):
+        has_null = (
+            not collected.implementation.is_pandas_like() and entries.is_null().any()
+        )
+        if len(collected) != total or has_null or (len(counts) and counts.max() > 1):
             raise ValueError("Array has indices for which no value is stored")
         numpy_entries = entries.to_numpy()
         values = np.empty(total, dtype=numpy_entries.dtype)

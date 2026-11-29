@@ -81,9 +81,9 @@ builtins, so avoid it.
     Every unary function is supported on [eager arrays](eager-arrays.md). [Lazy
     arrays](lazy-arrays.md) support the same functions for real values. The functions
     without an expression in Narwhals, such as `tan` and `atan`, use native expressions
-    of Polars and DuckDB. On another lazy backend they raise `NotImplementedError`, and
-    you can [convert](conversion.md) to the eager implementation. DuckDB raises its own
-    error for `tan` of an infinite value.
+    of Polars, DuckDB, pandas and PyArrow. On another lazy backend they raise
+    `NotImplementedError`, and you can [convert](conversion.md) to the eager
+    implementation. DuckDB raises its own error for `tan` of an infinite value.
 
 ## Matrix multiplication
 
