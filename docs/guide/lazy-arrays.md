@@ -137,15 +137,14 @@ setting.
 
 ## What is supported today
 
-The lazy implementation supports decomposition (`values`, `labels`, `shape`), the unary and
-binary [mathematical operations](math-operations.md), and [pivoting](pivoting.md). The
-data type of the result of an operation is the data type that NumPy returns. An array
-with zero dimensions is supported.
+The lazy implementation supports decomposition (`values`, `labels`, `shape`),
+[indexing](indexing.md), equality checking with `equals`, the unary and binary
+[mathematical operations](math-operations.md), matrix multiplication with `@`, and
+[pivoting](pivoting.md). The data type of the result of an operation is the data type
+that NumPy returns. An array with zero dimensions is supported.
 
-The following protocol members currently raise `NotImplementedError` on lazy arrays:
+The method `equals` collects one time. It returns `False` without a collect when the
+arrays differ in their number of dimensions or in their label columns.
 
-- [Indexing](indexing.md) with `__getitem__`.
-- Equality checking with `equals`.
-- Matrix multiplication with `@`.
-
-If you need any of these, [convert](conversion.md) to the eager implementation first.
+The functions that are not in this list raise `NotImplementedError` on lazy arrays. If
+you need one, [convert](conversion.md) to the eager implementation first.

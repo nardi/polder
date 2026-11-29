@@ -1,10 +1,17 @@
 import numpy as np
 import polars as pl
+import pytest
 
 import polder as pld
 from polder.eager.labels import Labels
 
 from ..utils import generate_random_array
+
+
+@pytest.fixture(params=[pld.EAGER, pld.LAZY], ids=["eager", "lazy"])
+def implementation(request):
+    """Run a test with both implementations."""
+    return request.param
 
 
 def test_indexing_slice(value_array_type):
@@ -28,7 +35,7 @@ def test_indexing_multiple_axes(value_array_type):
 # ============================================================================
 
 
-def test_integer_indexing_reduces_dimensionality_2d(value_array_type):
+def test_integer_indexing_reduces_dimensionality_2d(implementation):
     """Test that integer indexing reduces dimensionality from 2D to 1D.
 
     Indexing a 2D array with a single integer on the first axis should
@@ -43,7 +50,7 @@ def test_integer_indexing_reduces_dimensionality_2d(value_array_type):
         [13.0, 14.0, 15.0],
     ])
     labels = [pl.DataFrame({"x": [0, 1, 2, 3, 4]}), pl.DataFrame({"y": [10, 20, 30]})]
-    array = pld.from_values_and_labels(values, labels)
+    array = pld.from_values_and_labels(values, labels, implementation=implementation)
 
     # Index with integer on first axis
     result = array[2]
@@ -58,7 +65,7 @@ def test_integer_indexing_reduces_dimensionality_2d(value_array_type):
     np.testing.assert_array_almost_equal(result.values(), values[:, 1])
 
 
-def test_integer_indexing_3d_preserves_remaining_axes(value_array_type):
+def test_integer_indexing_3d_preserves_remaining_axes(implementation):
     """Test that indexing a 3D array with an integer preserves the remaining 2 axes."""
     # Create (2, 3, 4) array
     np.random.seed(789)
@@ -68,7 +75,7 @@ def test_integer_indexing_3d_preserves_remaining_axes(value_array_type):
         pl.DataFrame({"j": [0, 1, 2]}),
         pl.DataFrame({"k": [0, 1, 2, 3]}),
     ]
-    array = pld.from_values_and_labels(values, labels)
+    array = pld.from_values_and_labels(values, labels, implementation=implementation)
 
     # Index first axis
     result = array[1]
@@ -88,7 +95,7 @@ def test_integer_indexing_3d_preserves_remaining_axes(value_array_type):
 # ============================================================================
 
 
-def test_mapping_indexing_reduces_dimensionality(value_array_type):
+def test_mapping_indexing_reduces_dimensionality(implementation):
     """Test that mapping indexing can reduce dimensionality.
 
     When filtering with a mapping reduces a dimension to a single value,
@@ -104,7 +111,7 @@ def test_mapping_indexing_reduces_dimensionality(value_array_type):
         pl.DataFrame({"x": ["a", "b", "c"]}),
         pl.DataFrame({"y": [10, 20, 30, 40]}),
     ]
-    array = pld.from_values_and_labels(values, labels)
+    array = pld.from_values_and_labels(values, labels, implementation=implementation)
 
     # Filter first axis to a single value
     result = array[{"x": "b"}, :]
@@ -119,7 +126,7 @@ def test_mapping_indexing_reduces_dimensionality(value_array_type):
     np.testing.assert_array_almost_equal(result.values(), values[:, 1])
 
 
-def test_mapping_indexing_preserves_other_dimensions(value_array_type):
+def test_mapping_indexing_preserves_other_dimensions(implementation):
     """Test that filtering one dimension with mapping preserves others."""
     # Create (2, 3, 4) array
     values = np.random.randn(2, 3, 4)
@@ -128,7 +135,7 @@ def test_mapping_indexing_preserves_other_dimensions(value_array_type):
         pl.DataFrame({"j": ["x", "y", "z"]}),
         pl.DataFrame({"k": [10, 20, 30, 40]}),
     ]
-    array = pld.from_values_and_labels(values, labels)
+    array = pld.from_values_and_labels(values, labels, implementation=implementation)
 
     # Filter middle dimension to single value
     result = array[:, {"j": "y"}, :]
@@ -137,7 +144,7 @@ def test_mapping_indexing_preserves_other_dimensions(value_array_type):
     np.testing.assert_array_almost_equal(result.values(), values[:, 1, :])
 
 
-def test_mapping_indexing_multiple_columns_partial(value_array_type):
+def test_mapping_indexing_multiple_columns_partial(implementation):
     """Test that mapping indexing with multiple columns filters based on available columns."""
     # Create array with multi-column labels
     values = np.array([
@@ -152,7 +159,7 @@ def test_mapping_indexing_multiple_columns_partial(value_array_type):
         }),
         pl.DataFrame({"y": [10, 20, 30]}),
     ]
-    array = pld.from_values_and_labels(values, labels)
+    array = pld.from_values_and_labels(values, labels, implementation=implementation)
 
     # Filter using one column filters the first dimension but keeps letter column
     result = array[{"number": 2}, :]

@@ -15,12 +15,13 @@ import narwhals as nw
 from polder.exceptions import DuplicateLabelError, LabelAlignmentError
 from polder.lazy.frames import as_lazy
 
-type CheckKind = Literal["alignment", "duplicate", "value"]
+type CheckKind = Literal["alignment", "duplicate", "value", "index", "equality"]
 
 _ERRORS: dict[str, type[Exception]] = {
     "alignment": LabelAlignmentError,
     "duplicate": DuplicateLabelError,
     "value": ValueError,
+    "index": IndexError,
 }
 
 
@@ -40,6 +41,18 @@ def deferred_check(
     )
 
 
+def failed_checks(
+    checks: Sequence[nw.DataFrame[Any] | nw.LazyFrame[Any]],
+) -> list[tuple[str, str]]:
+    """Evaluate the checks in one query and return the kind and the message of each check
+    that failed."""
+    if not checks:
+        return []
+    combined = nw.concat([as_lazy(check) for check in checks])
+    failed = combined.filter(~nw.col("passed")).collect()
+    return list(zip(failed["kind"].to_list(), failed["message"].to_list(), strict=True))
+
+
 def raise_failed_checks(
     checks: Sequence[nw.DataFrame[Any] | nw.LazyFrame[Any]],
 ) -> None:
@@ -48,14 +61,13 @@ def raise_failed_checks(
     Raises:
         LabelAlignmentError: If an alignment check failed.
         DuplicateLabelError: If a check for repeated label rows failed.
+        IndexError: If an index is outside of its axis.
         ValueError: If another check failed.
     """
-    if not checks:
-        return
-    combined = nw.concat([as_lazy(check) for check in checks])
-    failed = combined.filter(~nw.col("passed")).collect()
-    if len(failed):
-        raise _ERRORS[failed["kind"][0]](failed["message"][0])
+    failed = failed_checks(checks)
+    if failed:
+        kind, message = failed[0]
+        raise _ERRORS[kind](message)
 
 
 def merge_checks[FrameT: nw.DataFrame[Any] | nw.LazyFrame[Any]](

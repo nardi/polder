@@ -78,10 +78,12 @@ builtins, so avoid it.
 
 !!! note "Backend coverage"
 
-    Every unary function is supported on [eager arrays](eager-arrays.md). A subset is also
-    implemented for [lazy arrays](lazy-arrays.md). If you call one that the lazy
-    implementation does not yet provide, it raises `NotImplementedError`. You can
-    [convert](conversion.md) to the eager implementation to get the full set.
+    Every unary function is supported on [eager arrays](eager-arrays.md). [Lazy
+    arrays](lazy-arrays.md) support the same functions for real values. The functions
+    without an expression in Narwhals, such as `tan` and `atan`, use native expressions
+    of Polars and DuckDB. On another lazy backend they raise `NotImplementedError`, and
+    you can [convert](conversion.md) to the eager implementation. DuckDB raises its own
+    error for `tan` of an infinite value.
 
 ## Matrix multiplication
 
@@ -109,10 +111,11 @@ assert product.shape() == (2, 4)   # labeled by "i" and "k"
 As with the elementwise operators, the operands are aligned over the contracted axis first,
 so shuffling the labels of the inner axis makes no difference to the result.
 
-!!! note "Eager only for now"
+!!! note "Lazy arrays"
 
-    Matrix multiplication is currently supported on eager arrays. On lazy arrays `@` raises
-    `NotImplementedError`.
+    On [lazy arrays](lazy-arrays.md) the product joins the values on the contracted axis
+    and sums the products in a `group_by`. The function `tensordot` and the function
+    `vecdot` are not yet available for lazy arrays.
 
 ## Equality of arrays
 

@@ -13,14 +13,17 @@ import narwhals as nw
 import numpy as np
 
 import polder.lazy.binary as binary
+import polder.lazy.products as products
 import polder.lazy.unary as unary
 import polder.operations.align as operation_align
 from polder.config import use_eager_evaluation_for_lazy_arrays
 from polder.lazy.align import align
 from polder.lazy.axes import swap_axes
 from polder.lazy.checks import raise_failed_checks
+from polder.lazy.compare import equals
 from polder.lazy.dtypes import numpy_dtype
 from polder.lazy.frames import as_lazy, collect_frames, with_index
+from polder.lazy.indexing import getitem
 from polder.lazy.pivot import pivot, unpivot
 from polder.numpy_protocol.mixin import NumpyProtocolMixin
 from polder.protocols.array import ArrayAxisIndices, AxisIndices, FrameLabeledArray
@@ -505,10 +508,10 @@ class LazyFrameLabeledArray[
     # Matrix multiplication
 
     def __matmul__(self, other: Self, /) -> Self:
-        raise NotImplementedError
+        return products.matmul(self, other)
 
     def __rmatmul__(self, other: Self, /) -> Self:
-        raise NotImplementedError
+        return products.matmul(other, self)
 
     # Bitwise operators
 
@@ -571,10 +574,10 @@ class LazyFrameLabeledArray[
         self,
         indices: AxisIndices[np.ndarray] | tuple[AxisIndices[np.ndarray], ...],
     ) -> Self:
-        raise NotImplementedError
+        return getitem(self, indices)
 
     def equals(self, other: Self) -> bool:
-        raise NotImplementedError
+        return equals(self, other)
 
 
 type AnyLazyFrameLabeledArray = LazyFrameLabeledArray[Any, Any]
@@ -582,6 +585,7 @@ type AnyLazyFrameLabeledArray = LazyFrameLabeledArray[Any, Any]
 # Register the operations that dispatch on the array class.
 unary.register_operations(LazyFrameLabeledArray)
 binary.register_operations(LazyFrameLabeledArray)
+products.register_operations(LazyFrameLabeledArray)
 operation_align.register(LazyFrameLabeledArray, align)
 
 
