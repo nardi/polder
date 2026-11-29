@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import math
+import operator
 from collections.abc import Sequence
 from dataclasses import dataclass
 from functools import cached_property
@@ -14,6 +16,8 @@ import polder.lazy.unary as unary
 import polder.operations.align as operation_align
 from polder.config import use_eager_evaluation_for_lazy_arrays
 from polder.lazy.align import align
+from polder.lazy.axes import swap_axes
+from polder.lazy.dtypes import numpy_dtype
 from polder.lazy.frames import as_lazy
 from polder.lazy.pivot import pivot, unpivot
 from polder.numpy_protocol.mixin import NumpyProtocolMixin
@@ -252,6 +256,74 @@ class LazyFrameLabeledArray[
             raise ValueError("Array has invalid shape")
 
         return tuple(shape["size"])
+
+    @property
+    def ndim(self) -> int:
+        """The number of dimensions of the array."""
+        return self._n_dims
+
+    @property
+    def device(self) -> Any:
+        """The device of the values, which is always `"cpu"`, because `values()` returns
+        a NumPy array."""
+        return "cpu"
+
+    def size(self) -> int:
+        """The number of entries of the array, which is the product of its shape.
+
+        This collects the shape frame."""
+        return math.prod(self.shape())
+
+    def dtype(self) -> np.dtype[Any]:
+        """The data type of the entries, as a NumPy data type.
+
+        This reads the schema of the value frame, and it does not collect the values."""
+        return numpy_dtype(self._values.collect_schema()["value"])
+
+    @property
+    def T(self) -> Self:
+        """The transpose of an array with two dimensions."""
+        if self._n_dims != 2:
+            raise ValueError(
+                f"`T` needs an array with 2 dimensions, but this array has "
+                f"{self._n_dims}. Use `mT` to swap the last two axes."
+            )
+        return self.mT
+
+    @property
+    def mT(self) -> Self:
+        """The array with its last two axes swapped. It needs at least two dimensions."""
+        if self._n_dims < 2:
+            raise ValueError(
+                f"`mT` needs an array with at least 2 dimensions, but this array has "
+                f"{self._n_dims}."
+            )
+        return swap_axes(self, self._n_dims - 2, self._n_dims - 1)
+
+    def _scalar(self, name: str) -> Any:
+        """Collect the value of an array with zero dimensions, for a conversion to a
+        Python scalar of the type `name`."""
+        if self._n_dims != 0:
+            raise TypeError(
+                f"Only an array with 0 dimensions can be converted to a Python {name}, "
+                f"but this array has {self._n_dims}."
+            )
+        return self.values()
+
+    def __bool__(self) -> bool:
+        return bool(self._scalar("bool"))
+
+    def __int__(self) -> int:
+        return int(self._scalar("int"))
+
+    def __float__(self) -> float:
+        return float(self._scalar("float"))
+
+    def __complex__(self) -> complex:
+        return complex(self._scalar("complex"))
+
+    def __index__(self) -> int:
+        return operator.index(self._scalar("index"))
 
     def collect(self) -> Self:
         """Collect all LazyFrames backing this lazy array, resolving any lazy
