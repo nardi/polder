@@ -289,6 +289,16 @@ class EagerFrameLabeledArray[LabelFrameT: AnyDataFrame, ValueArrayT: ValueArray]
                     # An array of positions, or a mask. The labels of the result depend
                     # on the positions, so they must be concrete.
                     positions = concrete_positions(idx)
+                    size = len(axis_labels)
+                    if len(positions) and (
+                        positions.min() < -size or positions.max() >= size
+                    ):
+                        raise IndexError(
+                            f"An index is outside of axis {j} with {size} entries."
+                        )
+                    # A negative position counts from the end. The check for a
+                    # contiguous slice below needs the positions from the start.
+                    positions = np.where(positions < 0, positions + size, positions)
                     labels[j] = axis_labels[positions, :]
                     # A repeated position creates a repeated row.
                     unique[j] = unique[j] and len(np.unique(positions)) == len(

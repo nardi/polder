@@ -21,6 +21,7 @@ from collections.abc import Callable
 
 import jax
 import jax.numpy as jnp
+import narwhals as nw
 import numpy as np
 import polars as pl
 
@@ -126,6 +127,42 @@ def jit_chain_case(size: int) -> dict[str, Callable[[], object]]:
     return {"jit chain call": step}
 
 
+def chain_cases(size: int) -> dict[str, Callable[[], object]]:
+    """A chain of additions and filters on four arrays, for the eager and the deferred
+    implementation. The labels have an integer column and a string column with 100 groups,
+    in another random order for each array. The deferred array computes at the end."""
+    rng = np.random.default_rng(0)
+    selected = [f"g{i}" for i in range(10)]
+    group_of = rng.integers(0, 100, size)
+
+    def make(implementation, seed: int):
+        order = np.random.default_rng(seed).permutation(size)
+        labels = pl.DataFrame({
+            "id": order,
+            "group": np.array([f"g{group_of[i]}" for i in order]),
+        })
+        values = np.random.default_rng(seed).random(size)
+        return pld.from_values_and_labels(
+            values, [labels], implementation=implementation
+        )
+
+    def chain(a, b, c, d):
+        in_group = nw.col("group").is_in(selected)
+        even = nw.col("id") % 2 == 0
+        result = a + b
+        result = result[in_group]
+        result = result + c[in_group]
+        result = result[even]
+        result = result * d[in_group & even]
+        return result.values()
+
+    cases = {}
+    for name, implementation in (("eager", pld.EAGER), ("deferred", pld.DEFERRED)):
+        arrays = [make(implementation, seed) for seed in range(1, 5)]
+        cases[f"chain of filters, {name}"] = lambda arrays=arrays: chain(*arrays)
+    return cases
+
+
 def fixed_cost_cases() -> dict[str, Callable[[], object]]:
     """The cost of an operation on a small array, which is dominated by the label work."""
     array = pld.from_values_and_labels(
@@ -147,6 +184,7 @@ def run(sizes: list[int]) -> dict[str, dict[str, float]]:
             **pivot_cases(size),
             **reduction_cases(size),
             **jit_chain_case(size),
+            **chain_cases(size),
         }
         for name, function in cases.items():
             results.setdefault(name, {})[str(size)] = measure(function)
