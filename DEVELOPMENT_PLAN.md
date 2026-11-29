@@ -54,6 +54,7 @@ request is the branch of the previous stage. A stage is complete when its tests 
 | 7     | `add-linear-algebra`               | `add-diff-function`                | [#8](https://github.com/nardi/polder/pull/8)   | Complete |
 | 8     | `fix-lazy-internal-structure`      | `add-linear-algebra`               | [#9](https://github.com/nardi/polder/pull/9)   | Complete |
 | 9     | `add-lazy-protocol-parity`         | `fix-lazy-internal-structure`      | [#10](https://github.com/nardi/polder/pull/10) | Complete |
+| 10    | `add-lazy-function-parity`         | `add-lazy-protocol-parity`         | PR_PLACEHOLDER                                 | Complete |
 
 ### Stage 0
 
@@ -343,6 +344,65 @@ places.
    and `prod` also belong to stage 10.
 6. `expand_ellipsis` is now public in `polder/eager/indexing.py`, and both
    implementations use it.
+
+### Stage 10
+
+The lazy implementation has every function of the case table, except `nextafter` and
+`map_elementwise`. These two raise `NotImplementedError`, because they need an array
+library. The case table marks all other functions as lazy, and the shared test also
+compares the data type of the lazy result with the eager result. The tuple functions
+`unstack` and `broadcast_arrays` have tests in `tests/lazy/test_functions.py`. The suite
+has 2724 passing and 73 skipped tests.
+
+The implementation differs from the text of [Stage 10](#stage-10-function-parity) in
+eight places.
+
+1. `polder/lazy/elementwise.py` has one function, `elementwise`, which all binary
+   functions, `where`, `clip`, `vecdot` and `broadcast_arrays` use. It aligns the
+   arrays, joins the value frames on the labeled axes, and casts the result to the data
+   type that the NumPy function returns. An unlabeled axis broadcasts, because the join
+   drops its index column. `atan2` uses a native expression with two columns.
+2. A reduction is a `group_by` on the index columns that stay. A reduction without an
+   axis that stays is a `select`. `prod` uses a native aggregation on Polars and DuckDB.
+   NaN propagates in `min` and `max` with `when(is_nan.any()).then(sum)`, because the
+   aggregations of Narwhals skip NaN. `over` numbers the groups in the order of their
+   first row. `argmin` and `argmax` join the target position back to the values.
+3. `result_dtype` in `polder/lazy/dtypes.py` calls the NumPy function with arrays that
+   have one entry and ignores warnings. The old form raised for functions that need a
+   larger shape.
+4. The axis functions `permute_dims`, `moveaxis`, `expand_dims`, `squeeze`, `flip`,
+   `roll`, `take` and `sort_by_labels` are in `polder/lazy/axes.py`. `flip`, `roll` and
+   `sort_by_labels` create a `chosen` frame and pass it to `select_positions` in
+   `polder/lazy/indexing.py`. `expand_dims`, `squeeze` and `take` use `getitem`. The
+   function `squeeze` adds a check that the size is 1, and `flip` and `roll` add this
+   check for an unlabeled axis. A descending `sort_by_labels` orders by the dense rank
+   of each column in descending order, because the row index of Narwhals sorts in one
+   direction only.
+5. `concat` does not use offsets from the shape frames. It joins the label frames with a
+   column for the source and numbers the rows in the order of the source and the old
+   index. The same frame maps the old position of each value to the new position. The
+   label columns and their data types are compared when the function is called.
+   Unlabeled axes that are not joined must have the same size in all arrays, which a
+   check verifies. `stack` uses `expand_dims` and sets the new index column to the
+   number of the array. `unstack` collects the shape and indexes each entry.
+6. `diff` ranks the label rows in the order of all label columns and the stored index.
+   One window per application takes the differences of the values and of the label
+   columns, with `order_by` on the rank. It removes the first `n` ranks and subtracts
+   `n` from the rest.
+7. `tensordot` renames the index columns to `__a`, `__b` and `__k` names, joins on the
+   contracted names (a cross join without a contracted axis), and sums the products in a
+   `group_by`. `vecdot` is the product of `elementwise` followed by `sum_` with the data
+   type of the product.
+8. `from_values_and_labels` created a wrong index frame when the number of entries
+   equaled the number of axes, as for the shapes `(2, 1)` and `(1, 2)`. Polars read the
+   square matrix of `from_numpy` by column. The index frames and the shape frame now use
+   `from_dict`, and a test covers the case. The helpers `moveaxis_permutation` and
+   `contracted_axes` in `polder/utils/axis.py` are shared by both implementations.
+
+DuckDB gives the same results as Polars for the functions that were tried by hand. The
+test `test_axis_functions_give_the_same_result_in_duckdb` covers eight of them. The
+limits that remain are in the guide on lazy arrays. The stage 11 matrix has to run the
+whole case table on DuckDB.
 
 ## Goals from the README
 
