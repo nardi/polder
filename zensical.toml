@@ -43,6 +43,7 @@ nav = [
     { "Lazy implementation" = "api/lazy.md" },
     { "Operations" = "api/operations.md" },
     { "Configuration" = "api/config.md" },
+    { "Errors" = "api/errors.md" },
   ] },
 ]
 

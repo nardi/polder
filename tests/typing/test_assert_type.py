@@ -64,3 +64,23 @@ def test_pivot_keeps_the_array_type():
     array = pld.from_values_and_labels(NUMPY_VALUES, [LABELS])
     pivoted = array.pivot(axis_labels_to_pivot={0: ["i"]})
     assert_type(pivoted, EagerFrameLabeledArray[PolarsLabels, NumpyArray])
+
+
+def test_operators_and_unary_functions_keep_the_array_type():
+    array = pld.from_values_and_labels(NUMPY_VALUES, [LABELS])
+    expected = EagerFrameLabeledArray[PolarsLabels, NumpyArray]
+    assert_type(array + array, expected)
+    assert_type(array + 1.0, expected)
+    assert_type(1.0 + array, expected)
+    assert_type(-array, expected)
+    assert_type(array @ array, expected)
+    assert_type(pld.sin(array), expected)
+    assert_type(pld.abs(array), expected)
+    assert_type(array.equals(array), bool)
+
+
+def test_align_keeps_the_array_type():
+    array = pld.from_values_and_labels(NUMPY_VALUES, [LABELS])
+    first, second = pld.align(array, array)
+    assert_type(first, EagerFrameLabeledArray[PolarsLabels, NumpyArray])
+    assert_type(second, EagerFrameLabeledArray[PolarsLabels, NumpyArray])

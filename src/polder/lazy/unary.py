@@ -7,6 +7,8 @@ from typing import TYPE_CHECKING
 import narwhals as nw
 from narwhals import Expr
 
+import polder.operations.unary as operation_module
+
 if TYPE_CHECKING:
     from polder.lazy.array import AnyLazyFrameLabeledArray
 
@@ -88,3 +90,9 @@ isfinite = _generate_unop(Expr.is_finite)
 isnan = _generate_unop(Expr.is_nan)
 logical_not = _generate_unop(operator.invert)
 signbit = _generate_unop(lambda e: e < 0)
+
+
+def register_operations(array_class: type) -> None:
+    """Register the unary operations for the lazy array class."""
+    for name in __all__:
+        getattr(operation_module, name).register(array_class, globals()[name])

@@ -11,11 +11,14 @@ import numpy as np
 
 import polder.lazy.binary as binary
 import polder.lazy.unary as unary
+import polder.operations.align as operation_align
 from polder.config import use_eager_evaluation_for_lazy_arrays
+from polder.lazy.align import align
 from polder.lazy.frames import as_lazy
 from polder.lazy.pivot import pivot, unpivot
+from polder.numpy_protocol.mixin import NumpyProtocolMixin
 from polder.protocols.array import ArrayAxisIndices, AxisIndices, FrameLabeledArray
-from polder.protocols.value_array import ValueArray
+from polder.protocols.value_array import Scalar, ValueArray
 from polder.utils.indexer import indexermethod
 
 type AnyExternalFrame = nw.DataFrame[Any]
@@ -31,15 +34,11 @@ def _create_index_df(shape: Sequence[int], frame_ns: ModuleType):
     )
 
 
-def swap_args(f):
-    return lambda a, b: f(b, a)
-
-
 @dataclass(frozen=True, eq=False, slots=True)
 class LazyFrameLabeledArray[
     ExternalFrameT: AnyExternalFrame,
     InternalFrameT: (nw.LazyFrame[Any], nw.DataFrame[Any]),
-](FrameLabeledArray[ExternalFrameT, np.ndarray]):
+](NumpyProtocolMixin, FrameLabeledArray[ExternalFrameT, np.ndarray]):
     """A variant of FrameLabeledArray that stores all data (labels and values)
     in a table (long) format, and resolves into an array lazily."""
 
@@ -274,45 +273,120 @@ class LazyFrameLabeledArray[
     unpivot = unpivot
 
     # Arithmetic operators
-    __abs__ = unary.abs_
-    __pos__ = unary.pos
-    __neg__ = unary.neg
-    __add__ = binary.add
-    __radd__ = binary.add
-    __sub__ = binary.sub
-    __rsub__ = swap_args(binary.sub)
-    __mul__ = binary.mul
-    __rmul__ = binary.mul
-    __truediv__ = binary.truediv
-    __rtruediv__ = swap_args(binary.truediv)
-    __floordiv__ = binary.floordiv
-    __rfloordiv__ = swap_args(binary.floordiv)
-    __mod__ = binary.mod
-    __rmod__ = swap_args(binary.mod)
-    __pow__ = binary.pow
-    __rpow__ = swap_args(binary.pow)
+
+    def __abs__(self, /) -> Self:
+        return unary.abs_(self)
+
+    def __pos__(self, /) -> Self:
+        return unary.pos(self)
+
+    def __neg__(self, /) -> Self:
+        return unary.neg(self)
+
+    def __add__(self, other: Self | Scalar, /) -> Self:
+        return binary.add(self, other)
+
+    def __radd__(self, other: Self | Scalar, /) -> Self:
+        return binary.add(other, self)
+
+    def __sub__(self, other: Self | Scalar, /) -> Self:
+        return binary.sub(self, other)
+
+    def __rsub__(self, other: Self | Scalar, /) -> Self:
+        return binary.sub(other, self)
+
+    def __mul__(self, other: Self | Scalar, /) -> Self:
+        return binary.mul(self, other)
+
+    def __rmul__(self, other: Self | Scalar, /) -> Self:
+        return binary.mul(other, self)
+
+    def __truediv__(self, other: Self | Scalar, /) -> Self:
+        return binary.truediv(self, other)
+
+    def __rtruediv__(self, other: Self | Scalar, /) -> Self:
+        return binary.truediv(other, self)
+
+    def __floordiv__(self, other: Self | Scalar, /) -> Self:
+        return binary.floordiv(self, other)
+
+    def __rfloordiv__(self, other: Self | Scalar, /) -> Self:
+        return binary.floordiv(other, self)
+
+    def __mod__(self, other: Self | Scalar, /) -> Self:
+        return binary.mod(self, other)
+
+    def __rmod__(self, other: Self | Scalar, /) -> Self:
+        return binary.mod(other, self)
+
+    def __pow__(self, other: Self | Scalar, /) -> Self:
+        return binary.pow(self, other)
+
+    def __rpow__(self, other: Self | Scalar, /) -> Self:
+        return binary.pow(other, self)
+
+    # Matrix multiplication
+
+    def __matmul__(self, other: Self, /) -> Self:
+        raise NotImplementedError
+
+    def __rmatmul__(self, other: Self, /) -> Self:
+        raise NotImplementedError
 
     # Bitwise operators
-    __invert__ = unary.invert
-    __and__ = binary.and_
-    __rand__ = binary.and_
-    __or__ = binary.or_
-    __ror__ = binary.or_
-    __xor__ = binary.xor
-    __rxor__ = binary.xor
-    __lshift__ = binary.lshift
-    __rlshift__ = swap_args(binary.lshift)
-    __rshift__ = binary.rshift
-    __rrshift__ = swap_args(binary.rshift)
+
+    def __invert__(self, /) -> Self:
+        return unary.invert(self)
+
+    def __and__(self, other: Self | Scalar, /) -> Self:
+        return binary.and_(self, other)
+
+    def __rand__(self, other: Self | Scalar, /) -> Self:
+        return binary.and_(other, self)
+
+    def __or__(self, other: Self | Scalar, /) -> Self:
+        return binary.or_(self, other)
+
+    def __ror__(self, other: Self | Scalar, /) -> Self:
+        return binary.or_(other, self)
+
+    def __xor__(self, other: Self | Scalar, /) -> Self:
+        return binary.xor(self, other)
+
+    def __rxor__(self, other: Self | Scalar, /) -> Self:
+        return binary.xor(other, self)
+
+    def __lshift__(self, other: Self | Scalar, /) -> Self:
+        return binary.lshift(self, other)
+
+    def __rlshift__(self, other: Self | Scalar, /) -> Self:
+        return binary.lshift(other, self)
+
+    def __rshift__(self, other: Self | Scalar, /) -> Self:
+        return binary.rshift(self, other)
+
+    def __rrshift__(self, other: Self | Scalar, /) -> Self:
+        return binary.rshift(other, self)
 
     # Comparison operators
-    __lt__ = binary.lt
-    __le__ = binary.le
-    __gt__ = binary.gt
-    __ge__ = binary.ge
-    # Apparently __eq__ is supposed to return boolean, does Numpy break this rule too?
-    __eq__ = binary.eq
-    __ne__ = binary.ne
+
+    def __lt__(self, other: Self | Scalar, /) -> Self:
+        return binary.lt(self, other)
+
+    def __le__(self, other: Self | Scalar, /) -> Self:
+        return binary.le(self, other)
+
+    def __gt__(self, other: Self | Scalar, /) -> Self:
+        return binary.gt(self, other)
+
+    def __ge__(self, other: Self | Scalar, /) -> Self:
+        return binary.ge(self, other)
+
+    def __eq__(self, other: Self | Scalar, /) -> Self:  # type: ignore[override]
+        return binary.eq(self, other)
+
+    def __ne__(self, other: Self | Scalar, /) -> Self:  # type: ignore[override]
+        return binary.ne(self, other)
 
     ## Unimplemented protocol members ##
 
@@ -325,8 +399,9 @@ class LazyFrameLabeledArray[
     def equals(self, other: Self) -> bool:
         raise NotImplementedError
 
-    def __matmul__(self, other: Self) -> Self:
-        raise NotImplementedError
-
 
 type AnyLazyFrameLabeledArray = LazyFrameLabeledArray[Any, Any]
+
+# Register the operations that dispatch on the array class.
+unary.register_operations(LazyFrameLabeledArray)
+operation_align.register(LazyFrameLabeledArray, align)

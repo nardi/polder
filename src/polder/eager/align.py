@@ -1,13 +1,15 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
-from typing import TYPE_CHECKING, NamedTuple
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 import numpy as np
 
-from polder.eager._narwhals_df_equals import narwhals_df_equals
+from polder.eager.labels import labels_are_equal
+from polder.eager.value_array import index_axis
+from polder.exceptions import DuplicateLabelError, LabelAlignmentError
 from polder.protocols.array import AnyDataFrame
-from polder.utils.orderedset import orderedset
+from polder.utils.axis import normalize_axis
 
 if TYPE_CHECKING:
     from polder.eager.array import AnyEagerFrameLabeledArray
@@ -15,7 +17,52 @@ if TYPE_CHECKING:
 
 class AlignmentResults(NamedTuple):
     labels: AnyDataFrame | None
+    """The label frame that all arrays have after alignment."""
     value_indices: tuple[slice | np.ndarray, ...]
+    """The index along the axis for the values of each array. A full slice means that the
+    values keep their order."""
+
+
+def _shared_columns(label_frames: Sequence[AnyDataFrame]) -> list[str]:
+    """Return the columns of the first frame, after a check that all frames have the
+    same columns, in any order."""
+    column_sets = {frozenset(frame.columns) for frame in label_frames}
+    if len(column_sets) > 1:
+        raise LabelAlignmentError(
+            f"Cannot align labels, because they have different columns: {column_sets}"
+        )
+    return list(label_frames[0].columns)
+
+
+def _join_positions(
+    reference: AnyDataFrame, frame: AnyDataFrame, columns: list[str]
+) -> np.ndarray:
+    """Return the positions in `frame` of the rows of `reference`.
+
+    The join adds a row index to both frames, and the positions are placed with a scatter
+    on these indices. The result then does not depend on the row order of the join, which
+    only some backends and engines keep."""
+    if len(reference) != len(frame):
+        raise LabelAlignmentError(
+            "Cannot align arrays with label frames that have a different number of "
+            f"rows: {len(reference)} and {len(frame)}."
+        )
+
+    left = reference.select(columns).with_row_index("__left_index")
+    right = frame.select(columns).with_row_index("__right_index")
+    joined = left.join(right, on=columns, how="left")
+
+    if len(joined) != len(reference):
+        raise DuplicateLabelError(
+            "Cannot align arrays, because a label frame has a repeated row."
+        )
+    right_index = joined["__right_index"]
+    if right_index.is_null().any():
+        raise LabelAlignmentError("Cannot align arrays with differing labels.")
+
+    positions = np.empty(len(reference), dtype=np.int64)
+    positions[joined["__left_index"].to_numpy()] = right_index.to_numpy()
+    return positions
 
 
 def _align_labels(label_frames: Sequence[AnyDataFrame]) -> AlignmentResults:
@@ -23,40 +70,23 @@ def _align_labels(label_frames: Sequence[AnyDataFrame]) -> AlignmentResults:
     if len(label_frames) == 1:
         return AlignmentResults(label_frames[0], (slice(None),))
 
-    # Determine columns per label frame.
-    all_columns = frozenset(orderedset(frame.columns) for frame in label_frames)
-
-    if len(all_columns) > 1:
-        raise Exception(
-            f"Cannot align labels, because they have different columns: {all_columns}"
-        )
-
-    (columns,) = all_columns
-    columns = list(columns)
+    columns = _shared_columns(label_frames)
+    reference = label_frames[0]
 
     if not columns:
         # No columns, so no need to do any alignment.
-        return AlignmentResults(label_frames[0], (slice(None),) * len(label_frames))
+        return AlignmentResults(reference, (slice(None),) * len(label_frames))
 
-    # Join all frames onto the first to determine how their values should be reordered.
-    aligned_labels = label_frames[0].select(columns)
-    value_indices = (
-        slice(None),
-        *[
-            aligned_labels.join(
-                frame.with_row_index("__value_indices"),
-                on=columns,
-                how="left",
-            )["__value_indices"].to_numpy()
-            for frame in label_frames[1:]
-        ],
-    )
+    # A frame that is the same object or has the same rows needs no join and no
+    # reordering of the values. Only the other frames are joined onto the first one.
+    value_indices: list[slice | np.ndarray] = [slice(None)]
+    for frame in label_frames[1:]:
+        if labels_are_equal(reference, frame, ignore_column_order=True):
+            value_indices.append(slice(None))
+        else:
+            value_indices.append(_join_positions(reference, frame, columns))
 
-    if any(np.isnan(value_idx).any() for value_idx in value_indices[1:]):
-        # TODO: give some feedback here on which labels are differing.
-        raise KeyError("Cannot align arrays with differing labels")
-
-    return AlignmentResults(aligned_labels, value_indices)
+    return AlignmentResults(reference, tuple(value_indices))
 
 
 def _check_label_alignment(label_frames: Sequence[AnyDataFrame]) -> None:
@@ -65,28 +95,18 @@ def _check_label_alignment(label_frames: Sequence[AnyDataFrame]) -> None:
     if len(label_frames) == 1:
         return
 
-    # Determine columns per label frame.
-    all_columns = frozenset(orderedset(frame.columns) for frame in label_frames)
+    _shared_columns(label_frames)
 
-    if len(all_columns) > 1:
-        raise Exception(
-            f"Cannot align labels, because they have different columns: {all_columns}"
-        )
-
-    (columns,) = all_columns
-    columns = list(columns)
-
-    # Check that all frames are equal after reordering columns.
-    aligned_labels = label_frames[0].select(columns)
-    unaligned_frames: list[AnyDataFrame] = []
-    for frame in label_frames[1:]:
-        other_labels = frame.select(columns)
-        if not narwhals_df_equals(aligned_labels, other_labels):
-            unaligned_frames.append(other_labels)
+    reference = label_frames[0]
+    unaligned_frames = [
+        frame
+        for frame in label_frames[1:]
+        if not labels_are_equal(reference, frame, ignore_column_order=True)
+    ]
     if unaligned_frames:
-        raise Exception(
+        raise LabelAlignmentError(
             "Cannot combine arrays with unaligned labels:\n"
-            + "\n".join(str(frame) for frame in [aligned_labels, *unaligned_frames])
+            + "\n".join(str(frame) for frame in [reference, *unaligned_frames])
         )
 
 
@@ -102,19 +122,26 @@ def align[ArrayT: AnyEagerFrameLabeledArray](
     if not arrays:
         return ()
 
-    # Get the array namespace corresponding to the first array.
-    xp = arrays[0].array_namespace
+    # The array module imports this module, so the import cannot be at the top.
+    from polder.eager.array import EagerFrameLabeledArray
+
+    if not all(isinstance(arr, EagerFrameLabeledArray) for arr in arrays):
+        raise TypeError(
+            "Cannot align arrays with different implementations. Convert them to the "
+            "same implementation with `convert`."
+        )
 
     # Extract labels and values for all arrays.
-    all_labels = [list(arr.labels()) for arr in arrays]
-    all_values = [arr.values() for arr in arrays]
+    all_labels: list[list[AnyDataFrame | None]] = [list(arr._labels) for arr in arrays]
+    all_values: list[Any] = [arr._values for arr in arrays]
+    changed = [False] * len(arrays)
 
     # If no axes are provided, align on all axes.
     if axes is None:
         n_axes_per_array = set(len(values.shape) for values in all_values)
 
         if len(n_axes_per_array) != 1:
-            raise Exception(
+            raise LabelAlignmentError(
                 "Cannot determine axes to align arrays on, as no axes "
                 "were specified and arrays have different dimensionality."
             )
@@ -123,7 +150,13 @@ def align[ArrayT: AnyEagerFrameLabeledArray](
         n_arrays = len(arrays)
         axes = tuple(((i,) * n_arrays) for i in range(n_axes))
 
-    axes = tuple(axes)
+    axes = tuple(
+        tuple(
+            normalize_axis(axis_idx, len(values.shape))
+            for axis_idx, values in zip(axis, all_values, strict=True)
+        )
+        for axis in axes
+    )
 
     # Align every set of axes one-by-one.
     for axis in axes:
@@ -134,7 +167,7 @@ def align[ArrayT: AnyEagerFrameLabeledArray](
         # Check that the axis lengths are all the same, with single-valued
         # (broadcastable) axes as an exception.
         if len(axis_lengths | {1}) not in (1, 2):
-            raise Exception(
+            raise LabelAlignmentError(
                 f"Cannot align arrays on axes with incompatible lengths: {axis_lengths}."
             )
 
@@ -154,34 +187,43 @@ def align[ArrayT: AnyEagerFrameLabeledArray](
             alignable_label_frames.append(label_frame)
             alignable_label_frame_positions.append((array_idx, axis_idx))
 
-        if alignable_label_frames:
-            if check_only:
-                # Check that the label frames are aligned.
-                _check_label_alignment(tuple(alignable_label_frames))
-            else:
-                # Align the label frames and get reindexing information.
-                aligned_labels_for_axis, value_indices = _align_labels(
-                    tuple(alignable_label_frames)
+        if not alignable_label_frames:
+            continue
+
+        if check_only:
+            # Check that the label frames are aligned.
+            _check_label_alignment(tuple(alignable_label_frames))
+            continue
+
+        # Align the label frames and get reindexing information.
+        aligned_labels_for_axis, value_indices = _align_labels(
+            tuple(alignable_label_frames)
+        )
+
+        # Replace the original labels with the aligned ones and reindex the arrays.
+        for (array_idx, axis_idx), value_idx in zip(
+            alignable_label_frame_positions, value_indices, strict=True
+        ):
+            if all_labels[array_idx][axis_idx] is not aligned_labels_for_axis:
+                all_labels[array_idx][axis_idx] = aligned_labels_for_axis
+                changed[array_idx] = True
+
+            if isinstance(value_idx, np.ndarray):
+                all_values[array_idx] = index_axis(
+                    arrays[array_idx].array_namespace,
+                    all_values[array_idx],
+                    axis_idx,
+                    value_idx,
                 )
+                changed[array_idx] = True
 
-                # Replace the original labels with the aligned ones and reindex
-                # the arrays.
-                for (array_idx, axis_idx), value_idx in zip(
-                    alignable_label_frame_positions, value_indices, strict=True
-                ):
-                    # Convert value indices to the appropriate array type before
-                    # indexing.
-                    if isinstance(value_idx, np.ndarray):
-                        value_idx = xp.asarray(value_idx)
-
-                    all_labels[array_idx][axis_idx] = aligned_labels_for_axis
-                    all_values[array_idx] = all_values[array_idx][
-                        (slice(None),) * axis_idx + (value_idx,)
-                    ]
-
+    # An array that was not changed is returned as it is, so that its label frames and
+    # the container of its label frames stay the same objects.
     return tuple(
         original_array.from_values_and_labels(array_values, array_labels)
-        for original_array, array_labels, array_values in zip(
-            arrays, all_labels, all_values, strict=True
+        if was_changed
+        else original_array
+        for original_array, array_labels, array_values, was_changed in zip(
+            arrays, all_labels, all_values, changed, strict=True
         )
     )

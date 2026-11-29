@@ -46,7 +46,7 @@ def test_pivot_single_group(value_array_type):
     # Since all labels are sorted in "row-major" order (`t` changes fastest), the pivoting should
     # amount to just a reshape. In other words, the flattened values array should remain equal.
     np.testing.assert_array_equal(
-        arr.values().flatten(), arr_pivoted.values().flatten()
+        np.asarray(arr.values()).flatten(), np.asarray(arr_pivoted.values()).flatten()
     )
 
     # Check that specifying all labels gives the same result. Note that we don't need to align here,
@@ -210,7 +210,9 @@ def test_unpivot_multiple_axes(value_array_type):
     assert isinstance(arr_unpivoted_2.values(), value_array_type.value)
 
     # Values should match the original (reshaped).
-    np.testing.assert_array_equal(arr.values().reshape(8, 4), arr_unpivoted_2.values())
+    np.testing.assert_array_equal(
+        np.asarray(arr.values()).reshape(8, 4), arr_unpivoted_2.values()
+    )
 
 
 def test_unpivot_overlapping_axes_error(value_array_type):
@@ -295,7 +297,7 @@ def test_unpivot_three_axes_merge(value_array_type):
     assert isinstance(arr_unpivoted.values(), value_array_type.value)
 
     # Values should be reshaped.
-    expected_values = values.reshape(8, 3)
+    expected_values = np.asarray(values).reshape(8, 3)
     np.testing.assert_array_equal(arr_unpivoted.values(), expected_values)
 
 

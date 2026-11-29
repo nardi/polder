@@ -1,14 +1,33 @@
-from collections.abc import Iterable
-from typing import cast
+"""Alignment of frame-labeled arrays.
 
-from polder.eager.align import align as eager_align
-from polder.eager.array import EagerFrameLabeledArray
-from polder.lazy.align import align as lazy_align
-from polder.lazy.array import LazyFrameLabeledArray
+The function `align` dispatches on the first array with `functools.singledispatch`. An
+implementation registers its own function for its array class, so that this module does
+not import the implementations."""
+
+from collections.abc import Callable, Iterable
+from functools import singledispatch
+from typing import Any
+
 from polder.protocols.array import AnyFrameLabeledArray
 
 type AxisNumbers = tuple[int, ...]
 """A set of axes to align over the provided arrays."""
+
+
+@singledispatch
+def _align(
+    *arrays: Any,
+    axes: Iterable[AxisNumbers] | None = None,
+    check_only: bool = False,
+) -> tuple[Any, ...]:
+    raise NotImplementedError(
+        f"`align` is not implemented for {type(arrays[0]).__name__}."
+    )
+
+
+def register(array_class: type, implementation: Callable[..., Any]) -> None:
+    """Register the implementation of `align` for an array class."""
+    _align.register(array_class, implementation)
 
 
 def align[ArrayT: AnyFrameLabeledArray](
@@ -26,6 +45,9 @@ def align[ArrayT: AnyFrameLabeledArray](
     5. All label frames for a single axis must have the same columns.
     6. After alignment, all label frames for each axis will be identical, unless they are `None`.
 
+    Label frames that are the same object or have the same rows are not joined, and the
+    values are not copied.
+
     Args:
         axes: Optional specification of axes to align. If None, aligns all axes.
         check_only: If True, only check whether the arrays are aligned, and if so return
@@ -33,27 +55,12 @@ def align[ArrayT: AnyFrameLabeledArray](
 
     Returns:
         The input arrays, reordered so that their labels are aligned along every axis.
+
+    Raises:
+        LabelAlignmentError: If the label frames have different columns or rows, or
+            `check_only` is True and the labels are not aligned.
+        TypeError: If the arrays have different implementations.
     """
-    if all(isinstance(arr, EagerFrameLabeledArray) for arr in arrays):
-        eager_arrays = cast(tuple[EagerFrameLabeledArray, ...], arrays)
-        return cast(
-            tuple[ArrayT, ...],
-            eager_align(
-                *eager_arrays,
-                axes=axes,
-                check_only=check_only,
-            ),
-        )
-
-    if all(isinstance(arr, LazyFrameLabeledArray) for arr in arrays):
-        lazy_arrays = cast(tuple[LazyFrameLabeledArray, ...], arrays)
-        return cast(
-            tuple[ArrayT, ...],
-            lazy_align(
-                *lazy_arrays,
-                axes=axes,
-                check_only=check_only,
-            ),
-        )
-
-    raise NotImplementedError("`align` is not implemented for this array type")
+    if not arrays:
+        return ()
+    return _align(*arrays, axes=axes, check_only=check_only)

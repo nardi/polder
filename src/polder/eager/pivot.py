@@ -8,7 +8,6 @@ from typing import TYPE_CHECKING, Any, cast
 import narwhals as nw
 import numpy as np
 
-from polder.eager.value_array import set_entries
 from polder.protocols.array import (
     AnyDataFrame,
     AxesSlice,
@@ -162,23 +161,35 @@ def _pivot_single_group[ValueArrayT: ValueArray](
     # Convert the indices to an 2D array for indexing into the values array.
     value_idx = row_idx["__idx"].to_numpy().reshape(len(keep_labels), len(pivot_labels))
 
-    if has_missing:
-        missing_mask = np.isnan(value_idx.astype(float))
-        missing_idx = xp.asarray(np.argwhere(missing_mask))
-        # Replace missing indices with 0 temporarily for indexing (these will later be filled with
-        # `fill_value`).
-        value_idx_valid = np.where(missing_mask, 0, value_idx).astype(int)
-        new_values = xp.take(values, xp.asarray(value_idx_valid), axis=axis)
-        # Fill missing indices with `fill_value`.
-        new_values = set_entries(
-            new_values,
-            (slice(None),) * axis + (missing_idx[:, 0], missing_idx[:, 1]),
-            fill_value,
+    missing_mask = np.isnan(value_idx.astype(float)) if has_missing else None
+    # Replace missing indices with 0 temporarily for indexing (these will later be filled
+    # with `fill_value`).
+    value_idx_valid = (
+        value_idx.astype(int)
+        if missing_mask is None
+        else np.where(missing_mask, 0, value_idx).astype(int)
+    )
+
+    # The array API defines `take` for a one-dimensional index only, so the index is
+    # flattened and the new axes are restored by a reshape.
+    taken = xp.take(values, xp.asarray(value_idx_valid.reshape(-1)), axis=axis)
+    new_shape = (
+        *values.shape[:axis],
+        *value_idx_valid.shape,
+        *values.shape[axis + 1 :],
+    )
+    new_values = xp.reshape(taken, cast(tuple[int, ...], new_shape))
+
+    if missing_mask is not None:
+        # Fill missing indices with `fill_value`. The mask has the new axes in the place
+        # of the pivoted axis, and size 1 for all other axes, so that it broadcasts.
+        mask_shape = (
+            *(1,) * axis,
+            *missing_mask.shape,
+            *(1,) * (values.ndim - axis - 1),
         )
-    else:
-        # All combinations present, just index the values array.
-        value_idx_valid = value_idx.astype(int)
-        new_values = xp.take(values, xp.asarray(value_idx_valid), axis=axis)
+        mask = xp.asarray(missing_mask.reshape(mask_shape))
+        new_values = xp.where(mask, fill_value, new_values)
 
     # Insert labels in the correct place.
     new_labels = [*labels[:axis], keep_labels, pivot_labels, *labels[axis + 1 :]]

@@ -39,7 +39,7 @@ from polder.protocols.array import FrameLabeledArray
 
 def normalize(array: FrameLabeledArray) -> FrameLabeledArray:
     """Scale the values so that the maximum magnitude is one."""
-    return array / pld.abs_(array).values().max()
+    return array / pld.abs(array).values().max()
 
 
 array = pld.from_values_and_labels(

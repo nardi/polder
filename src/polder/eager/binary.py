@@ -4,10 +4,12 @@ import operator
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
+import numpy as np
+
 from polder.config import auto_align
-from polder.eager._narwhals_df_equals import narwhals_df_equals
 from polder.eager.align import align
-from polder.eager.value_array import array_equal
+from polder.eager.labels import Labels, labels_are_equal
+from polder.eager.value_array import array_equal, index_axis
 from polder.protocols.value_array import Scalar
 
 if TYPE_CHECKING:
@@ -40,10 +42,16 @@ def equals[ArrayT: AnyEagerFrameLabeledArray](a: ArrayT, b: ArrayT) -> bool:
     if type(a) is not type(b):
         return False
 
-    return array_equal(a._values, b._values, equal_nan=True) and all(
-        narwhals_df_equals(l1, l2) if l1 is not None and l2 is not None else l1 is l2
+    labels_equal = all(
+        labels_are_equal(l1, l2) if l1 is not None and l2 is not None else l1 is l2
         for l1, l2 in zip(a._labels, b._labels, strict=True)
     )
+    return labels_equal and array_equal(a._values, b._values, equal_nan=True)
+
+
+def _is_scalar(operand: object) -> bool:
+    """Whether an operand is a Python scalar or a NumPy scalar of any type."""
+    return isinstance(operand, (*Scalar.__args__, np.number, np.bool_))
 
 
 def _generate_binop(op: Callable[[Any, Any], Any]):
@@ -54,60 +62,109 @@ def _generate_binop(op: Callable[[Any, Any], Any]):
     ) -> ArrayT:
         from polder.eager.array import EagerFrameLabeledArray
 
-        def upcast_scalar(ref_array: ArrayT, scalar: Scalar) -> ArrayT:
-            xp = ref_array.array_namespace
-            labels = tuple(None for _ in ref_array._labels)
-            values = xp.full((1,) * len(labels), scalar)
-            return ref_array.from_values_and_labels(values, labels)
-
         if isinstance(left, EagerFrameLabeledArray) and isinstance(
             right, EagerFrameLabeledArray
         ):
-            left_array = left
-            right_array = right
-        elif isinstance(left, EagerFrameLabeledArray) and isinstance(right, Scalar):
-            left_array = left
-            right_array = upcast_scalar(left, right)
-        elif isinstance(right, EagerFrameLabeledArray) and isinstance(left, Scalar):
-            left_array = upcast_scalar(right, left)
-            right_array = right
-        else:
-            raise NotImplementedError(
-                "Cannot perform binary array operation without any arrays."
-            )
+            # Use the auto_align setting to determine whether to perform alignment or
+            # just check it.
+            left_array, right_array = align(left, right, check_only=not auto_align())
+            labels = _combined_labels(left_array, right_array)
+            values = op(left_array._values, right_array._values)
+            return type(left_array)(labels, values)
 
-        # Use the auto_align setting to determine whether to perform alignment or just check it
-        should_align = auto_align()
-        left_array, right_array = align(
-            left_array, right_array, check_only=not should_align
-        )
-        labels = tuple(
-            l1 if l1 is not None else l2
-            for l1, l2 in zip(left_array._labels, right_array._labels, strict=True)
-        )
-        values = op(left_array._values, right_array._values)
-        return left_array.from_values_and_labels(values, labels)
+        # A scalar is passed to the operator as it is. The array library then applies its
+        # own promotion rules, in which the scalar takes the data type of the array.
+        if isinstance(left, EagerFrameLabeledArray) and _is_scalar(right):
+            return type(left)(left._labels, op(left._values, right))
+        if isinstance(right, EagerFrameLabeledArray) and _is_scalar(left):
+            return type(right)(right._labels, op(left, right._values))
+
+        # Python then tries the reflected method of the other operand.
+        return NotImplemented
 
     return _perform_binop
+
+
+def _combined_labels(
+    left: AnyEagerFrameLabeledArray, right: AnyEagerFrameLabeledArray
+) -> Labels[Any]:
+    """Return the labels of the result of an operation on two aligned arrays.
+
+    An unlabeled axis takes the labels of the other array. The container of the labels
+    of an operand is returned when it already has the right frames, so that the frame
+    objects and the container stay the same objects."""
+    frames = tuple(
+        l1 if l1 is not None else l2
+        for l1, l2 in zip(left._labels, right._labels, strict=True)
+    )
+    for operand in (left, right):
+        if all(a is b for a, b in zip(frames, operand._labels, strict=True)):
+            return operand._labels
+    return Labels(frames)
 
 
 def matmul[ArrayT: AnyEagerFrameLabeledArray](left: ArrayT, right: ArrayT) -> ArrayT:
     """Matrix multiplication of two labeled arrays.
 
-    Performs matrix multiplication on the values and handles labels appropriately.
-    For 2D arrays: (m, n) @ (n, p) -> (m, p)
-    The result has the labels from left's first axis and right's second axis.
+    The shapes follow the array API. The last axis of `left` is aligned with the second to
+    last axis of `right`, or with its only axis when `right` is a vector. The stack axes
+    in front of the matrix axes are aligned and broadcast as in a binary operation. The
+    result has the stack labels, the labels of the second to last axis of `left` and the
+    labels of the last axis of `right`. The axis of a vector is removed from the result.
     """
-    # Align the arrays.
-    left, right = align(left, right, axes=((-1, 0),))
+    from polder.eager.array import EagerFrameLabeledArray
 
-    # Perform matrix multiplication on values.
-    result_values = left.array_namespace.matmul(left._values, right._values)
+    if not (
+        isinstance(left, EagerFrameLabeledArray)
+        and isinstance(right, EagerFrameLabeledArray)
+    ):
+        return NotImplemented
 
-    # Construct result labels: all but last from left, all but first from right.
-    result_labels = tuple(list(left._labels[:-1]) + list(right._labels[1:]))
+    left_ndim, right_ndim = len(left._labels), len(right._labels)
+    if left_ndim == 0 or right_ndim == 0:
+        raise ValueError(
+            "Matrix multiplication needs arrays with at least 1 dimension."
+        )
 
-    return left.from_values_and_labels(result_values, result_labels)
+    # A vector is a matrix with an extra axis of size 1, which is removed afterwards.
+    left_matrix = left[None, :] if left_ndim == 1 else left
+    right_matrix = right[:, None] if right_ndim == 1 else right
+    n_left, n_right = len(left_matrix._labels), len(right_matrix._labels)
+
+    # Align the contracted axes, and the stack axes in front of the matrix axes, which are
+    # matched from the last one backwards.
+    contracted_axes = (n_left - 1, n_right - 2)
+    stack_axes = tuple(
+        (n_left - 2 - i, n_right - 2 - i) for i in range(1, min(n_left, n_right) - 1)
+    )
+    aligned_left, aligned_right = align(
+        left_matrix, right_matrix, axes=(contracted_axes, *stack_axes)
+    )
+
+    xp = aligned_left.array_namespace
+    values = xp.matmul(aligned_left._values, aligned_right._values)
+
+    # The stack axes of the shorter array are padded with unlabeled axes in front, so that
+    # the labels of both arrays can be combined.
+    left_stack = list(aligned_left._labels[:-2])
+    right_stack = list(aligned_right._labels[:-2])
+    n_stack = max(len(left_stack), len(right_stack))
+    left_stack = [None] * (n_stack - len(left_stack)) + left_stack
+    right_stack = [None] * (n_stack - len(right_stack)) + right_stack
+    labels: list[Any] = [
+        l1 if l1 is not None else l2 for l1, l2 in zip(left_stack, right_stack)
+    ]
+    labels += [aligned_left._labels[-2], aligned_right._labels[-1]]
+
+    # Remove the axes that were added to the vectors.
+    if right_ndim == 1:
+        values = index_axis(xp, values, len(labels) - 1, 0)
+        labels.pop()
+    if left_ndim == 1:
+        values = index_axis(xp, values, n_stack, 0)
+        labels.pop(n_stack)
+
+    return type(aligned_left).from_values_and_labels(values, labels)
 
 
 # Arithmetic operators
