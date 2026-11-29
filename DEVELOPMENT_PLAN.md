@@ -52,6 +52,7 @@ request is the branch of the previous stage. A stage is complete when its tests 
 | 5     | `add-axis-manipulation`            | `add-reductions`                   | [#6](https://github.com/nardi/polder/pull/6) | Complete |
 | 6     | `add-diff-function`                | `add-axis-manipulation`            | [#7](https://github.com/nardi/polder/pull/7) | Complete |
 | 7     | `add-linear-algebra`               | `add-diff-function`                | [#8](https://github.com/nardi/polder/pull/8) | Complete |
+| 8     | `fix-lazy-internal-structure`      | `add-linear-algebra`               | [#9](https://github.com/nardi/polder/pull/9) | Complete |
 
 ### Stage 0
 
@@ -266,6 +267,43 @@ namespace, because the array API accepts a negative axis only.
 The eager implementation is now the reference for the label rules. The next stages are
 the lazy stages 8 to 11, which need the internal structure of
 [Stage 8](#stage-8-internal-structure) first.
+
+### Stage 8
+
+The lazy implementation has the structure of [Stage 8](#stage-8-internal-structure). The
+defects D11 to D16 are corrected, and `tests/lazy/test_structure.py` has a regression
+test for each. The suite has 2420 passing and 73 skipped tests. For an array with 1
+million entries, `values()` takes 23 ms instead of 120 ms, and `(a + a).values()` takes
+86 ms instead of 205 ms.
+
+The implementation differs from the text of [Stage 8](#stage-8-internal-structure) in
+six places.
+
+1. `align` uses the label frame of the first array for all arrays on an axis. The result
+   of `x + x` and the result of a later operation with `x` then have the same label
+   objects, so the later operation adds no label join. An alignment adds four checks per
+   other frame: the rows of the other frame are in the reference, the rows of the
+   reference are in the other frame, the row counts are equal, and the reference has
+   unique rows. The last check raises `DuplicateLabelError`.
+2. `values()` collects the value frame and the shape frame in one `collect_all` call. A
+   subscript collects the shape first, because the filter needs it. The shape is read
+   with `_shape_from_frame` and not with a join, because a join of a Polars frame with a
+   DuckDB frame is a type error.
+3. A result is cast to the NumPy result data type only when that type has a Narwhals
+   type. For `float16` the expression is not cast, so the backend decides the type.
+4. The lazy `equals` and `__getitem__` still raise `NotImplementedError`. Stage 9 must
+   evaluate `_validated` in `equals`, and it must keep the field `_checks` in the result
+   of `__getitem__`.
+5. The dev dependencies now contain `pyarrow`, `pandas` and `duckdb>=1.5.0,<2`. DuckDB
+   2.0.1 fails in each Narwhals 2.18.1 join with a binder error, so the version is
+   limited. Stage 11 adds the `frame_backend` fixture, and the tests of this stage use
+   `pytest.importorskip` for these backends.
+6. Only `+`, `pivot` and the transpose were verified with DuckDB. The other lazy
+   operations are verified in the stages 9 to 11.
+
+The functions that create frames inside operations, such as `pivot` and `unpivot`, still
+use `frame_ns` and `_match_frame_kind`. They work with PyArrow and with DuckDB in the
+tests, so no change is needed until a test fails.
 
 ## Goals from the README
 
