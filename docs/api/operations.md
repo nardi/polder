@@ -235,6 +235,36 @@ with equal label frames still combine, but a join of a repeated row raises
 `DuplicateLabelError`. The arguments `prepend` and `append` of the array API are not
 supported. Use `concat` before the call. The lazy implementation does not support `diff` yet.
 
+## Products
+
+`matmul`, `tensordot` and `vecdot` contract axes. They align the contracted axes first, so the
+label rows of a contracted axis must match, in any order. A contracted axis is removed from the
+result. `matmul` is the function form of the `@` operator. It handles vectors and stacks of
+matrices, and the stack axes are aligned and broadcast as in a binary operation. `tensordot`
+contracts pairs of axes, and the result has the remaining axes of the first array followed by
+the remaining axes of the second array. `vecdot` aligns the arrays along all axes and
+contracts one axis. The `linalg` and `fft` extensions of the array API are not part of polder.
+Apply such a function that keeps the shape with `map_elementwise` when it acts on each entry,
+or call it on `array.values()` and create a new array.
+
+```python
+import numpy as np
+import polars as pl
+
+import polder as pld
+
+left = pld.from_values_and_labels(
+    np.arange(6.0).reshape(2, 3), [pl.DataFrame({"i": [0, 1]}), pl.DataFrame({"k": [0, 1, 2]})]
+)
+# The rows of the contracted axis "k" can be in another order.
+right = pld.from_values_and_labels(
+    np.array([[2.0], [1.0], [0.0]]), [pl.DataFrame({"k": [2, 1, 0]}), pl.DataFrame({"j": [0]})]
+)
+
+product = pld.matmul(left, right)
+assert product.values().tolist() == [[0.0 * 0 + 1.0 * 1 + 2.0 * 2], [3.0 * 0 + 4.0 * 1 + 5.0 * 2]]
+```
+
 ## Reductions
 
 A reduction combines the entries along one or more axes. It removes the reduced axes and
