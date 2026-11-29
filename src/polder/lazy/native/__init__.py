@@ -21,6 +21,8 @@ import narwhals as nw
 _MODULES: dict[nw.Implementation, str] = {
     nw.Implementation.POLARS: "polder.lazy.native.polars",
     nw.Implementation.DUCKDB: "polder.lazy.native.duckdb",
+    nw.Implementation.PANDAS: "polder.lazy.native.pandas",
+    nw.Implementation.PYARROW: "polder.lazy.native.pyarrow",
 }
 
 
@@ -33,6 +35,16 @@ def native_function(frame: Any, name: str) -> tuple[ModuleType, Any] | None:
     module = importlib.import_module(module_name)
     function = getattr(module, name, None)
     return (module, function) if function is not None else None
+
+
+def _wrap_like(frame: Any, native: Any) -> Any:
+    """Wrap a native frame in the kind of Narwhals frame that `frame` has. Narwhals wraps
+    the table of PyArrow and the frame of pandas as an eager frame, also when the input
+    was a lazy frame."""
+    wrapped = nw.from_native(native)
+    if isinstance(frame, nw.LazyFrame) and isinstance(wrapped, nw.DataFrame):
+        return wrapped.lazy()
+    return wrapped
 
 
 def apply_to_columns[FrameT: (nw.DataFrame[Any], nw.LazyFrame[Any])](
@@ -53,7 +65,7 @@ def apply_to_columns[FrameT: (nw.DataFrame[Any], nw.LazyFrame[Any])](
         )
     module, function = found
     expression = function(*[module.column(column) for column in columns])
-    return nw.from_native(module.with_column(frame.to_native(), output, expression))
+    return _wrap_like(frame, module.with_column(frame.to_native(), output, expression))
 
 
 def apply_to_value[FrameT: (nw.DataFrame[Any], nw.LazyFrame[Any])](
@@ -83,6 +95,6 @@ def apply_group_aggregate[FrameT: (nw.DataFrame[Any], nw.LazyFrame[Any])](
         )
     module, function = found
     expression = function(module.column(column))
-    return nw.from_native(
-        module.aggregate(frame.to_native(), keys, expression, "value")
+    return _wrap_like(
+        frame, module.aggregate(frame.to_native(), keys, expression, "value")
     )

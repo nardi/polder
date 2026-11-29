@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any, cast
 
+import narwhals as nw
 import numpy as np
 import polars as pl
 import pytest
@@ -11,6 +12,7 @@ import pytest
 import polder as pld
 from polder.eager.labels import Labels
 from polder.exceptions import UnlabeledAxisError
+from polder.lazy.native import _MODULES as native_modules
 from polder.protocols.implementations import LAZY
 
 
@@ -246,8 +248,10 @@ def test_prod_uses_the_native_aggregation_of_duckdb():
     np.testing.assert_allclose(pld.prod(lazy).values(), np.prod(values))
 
 
-def test_prod_without_a_native_aggregation_raises_not_implemented():
+def test_prod_without_a_native_aggregation_raises_not_implemented(monkeypatch):
     pandas = pytest.importorskip("pandas")
+    # Remove the native module of pandas, to get a backend without native expressions.
+    monkeypatch.delitem(native_modules, nw.Implementation.PANDAS)
 
     # The overloads of `from_values_and_labels` overflow the stack of the type checker
     # (ty 0.0.109) for a pandas frame, so the frame has the type `Any`.
@@ -542,3 +546,68 @@ def test_axis_functions_give_the_same_result_in_duckdb(name):
     )
     function = _DUCKDB_FUNCTIONS[name]
     _same(function(eager), function(lazy))
+
+
+# Backends -------------------------------------------------------------------------
+
+
+def test_integer_operations_match_numpy_on_each_backend(frame_backend):
+    values = np.array([[5, -3, 7], [2, 9, -4]], dtype=np.int32)
+    other = np.array([[3, 3, 1], [6, 2, 5]], dtype=np.int32)
+    frames = frame_backend.labels([
+        pl.DataFrame({"a": [0, 1]}),
+        pl.DataFrame({"b": [0, 1, 2]}),
+    ])
+    arguments = frame_backend.lazy_arguments()
+    first = pld.from_values_and_labels(values, frames, implementation=LAZY, **arguments)
+    second = pld.from_values_and_labels(other, frames, implementation=LAZY, **arguments)
+    for result, expected in [
+        (first & second, values & other),
+        (first | second, values | other),
+        (first ^ second, values ^ other),
+        (~first, ~values),
+        (first // second, values // other),
+        (first & 6, values & 6),
+        (first // 4, values // 4),
+    ]:
+        assert result.values().dtype == expected.dtype
+        np.testing.assert_array_equal(result.values(), expected)
+
+
+def test_floor_division_of_floats_rounds_down_on_each_backend(frame_backend):
+    values = np.array([5.5, -7.0, 7.0])
+    other = np.array([2.0, 3.0, -2.0])
+    frames = frame_backend.labels([pl.DataFrame({"a": [0, 1, 2]})])
+    arguments = frame_backend.lazy_arguments()
+    first = pld.from_values_and_labels(values, frames, implementation=LAZY, **arguments)
+    second = pld.from_values_and_labels(other, frames, implementation=LAZY, **arguments)
+    np.testing.assert_array_equal((first // second).values(), values // other)
+
+
+def test_nan_values_are_not_missing_entries_with_pandas_labels(frame_backend):
+    frames = frame_backend.labels([pl.DataFrame({"a": [0, 1, 2]})])
+    lazy = pld.from_values_and_labels(
+        np.array([1.0, np.nan, 3.0]),
+        frames,
+        implementation=LAZY,
+        **frame_backend.lazy_arguments(),
+    )
+    np.testing.assert_array_equal(np.isnan(lazy.values()), [False, True, False])
+    assert np.isnan(pld.min(lazy).values())
+    assert np.isnan(pld.max(lazy).values())
+
+
+def test_a_window_function_with_partitions_is_not_supported_on_pyarrow():
+    pytest.importorskip("pyarrow")
+    frames = [
+        pl.DataFrame({"a": [0, 1]}).to_arrow(),
+        pl.DataFrame({"b": [0, 1]}).to_arrow(),
+    ]
+    lazy = pld.from_values_and_labels(np.ones((2, 2)), frames, implementation=LAZY)
+    with pytest.raises(NotImplementedError, match="PyArrow"):
+        pld.cumulative_sum(lazy, axis=0).values()
+    # An array with one dimension has no partitions.
+    vector = pld.from_values_and_labels(
+        np.ones(3), [pl.DataFrame({"a": [0, 1, 2]}).to_arrow()], implementation=LAZY
+    )
+    np.testing.assert_array_equal(pld.cumulative_sum(vector).values(), [1.0, 2.0, 3.0])

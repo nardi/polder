@@ -8,6 +8,7 @@ its labels."""
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 import narwhals as nw
@@ -24,8 +25,6 @@ from polder.utils.axis import AxisArgument, normalize_axes, normalize_axis
 
 if TYPE_CHECKING:
     from polder.lazy.array import AnyLazyFrameLabeledArray
-
-type Aggregation = Callable[[nw.Expr], nw.Expr]
 
 
 def _value_dtype(array: AnyLazyFrameLabeledArray) -> np.dtype[Any]:
@@ -83,19 +82,75 @@ def _finish[ArrayT: AnyLazyFrameLabeledArray](
     )
 
 
+@dataclass(frozen=True)
+class NanAwareExtremum:
+    """The minimum or the maximum, which is `NaN` when a value is `NaN`, as in NumPy.
+
+    The engines do not agree on how the minimum and the maximum treat a `NaN`. The
+    aggregation counts the `NaN` values in a second column, so that each aggregation is
+    a plain function of one column. The backends of Narwhals that are not engines, such
+    as PyArrow, do not support a more complex aggregation."""
+
+    largest: bool
+
+    def apply(self, frame: Any, keys: Sequence[str], output: str) -> Any:
+        value = nw.col("value")
+        extreme = value.max() if self.largest else value.min()
+        if not frame.collect_schema()["value"].is_float():
+            expression = extreme.alias(output)
+            return (
+                frame.group_by(*keys).agg(expression)
+                if keys
+                else frame.select(expression)
+            )
+        counted = frame.with_columns(value.is_nan().cast(INDEX_DTYPE).alias("__nan"))
+        aggregations = [
+            extreme.alias("__extreme"),
+            nw.col("__nan").sum().alias("__nan_count"),
+        ]
+        grouped = (
+            counted.group_by(*keys).agg(*aggregations)
+            if keys
+            else counted.select(*aggregations)
+        )
+        return grouped.with_columns(
+            nw
+            .when(nw.col("__nan_count") > 0)
+            .then(nw.lit(float("nan")))
+            .otherwise(nw.col("__extreme"))
+            .alias(output)
+        ).drop("__extreme", "__nan_count")
+
+
+type Aggregation = Callable[[nw.Expr], nw.Expr] | str | NanAwareExtremum
+"""A function of the expression of the values, the name of a native aggregation, or a
+minimum or maximum."""
+
+
+def _aggregate_frame(
+    frame: Any, keys: Sequence[str], aggregation: Aggregation, output: str = "value"
+) -> Any:
+    """Aggregate the column `value` for each combination of the columns `keys`. Without
+    keys the result has one row. The result has the keys and the column `output`."""
+    if isinstance(aggregation, str):
+        result = apply_group_aggregate(frame, aggregation, list(keys))
+        return result if output == "value" else result.rename({"value": output})
+    if isinstance(aggregation, NanAwareExtremum):
+        return aggregation.apply(frame, keys, output)
+    expression = aggregation(nw.col("value")).alias(output)
+    return frame.group_by(*keys).agg(expression) if keys else frame.select(expression)
+
+
 def _aggregate(
     array: AnyLazyFrameLabeledArray,
     values: Any,
     axes: tuple[int, ...],
-    aggregation: Aggregation | str,
+    aggregation: Aggregation,
 ) -> Any:
     """Aggregate the column `value` for each combination of the index columns of the axes
-    that stay. A string is the name of a native aggregation."""
+    that stay."""
     keys = [f"__index{axis}" for axis in range(array._n_dims) if axis not in axes]
-    if isinstance(aggregation, str):
-        return apply_group_aggregate(values, aggregation, keys)
-    expression = aggregation(nw.col("value")).alias("value")
-    return values.group_by(*keys).agg(expression) if keys else values.select(expression)
+    return _aggregate_frame(values, keys, aggregation)
 
 
 def _grouped_axis(
@@ -154,7 +209,7 @@ def _grouped_axis(
 
 
 def _generate_reduction(
-    aggregation: Callable[..., Aggregation | str],
+    aggregation: Callable[..., Aggregation],
     numpy_function: Callable[..., Any],
     *,
     prepare: Callable[[nw.Expr], nw.Expr] | None = None,
@@ -236,13 +291,7 @@ def _generate_reduction(
                     prepare(nw.col("value")).alias("value")
                 )
             keys = [f"__index{i}" for i in range(array._n_dims)]
-            aggregated = (
-                apply_group_aggregate(grouped_values, aggregate, keys)
-                if isinstance(aggregate, str)
-                else grouped_values.group_by(*keys).agg(
-                    aggregate(nw.col("value")).alias("value")
-                )
-            )
+            aggregated = _aggregate_frame(grouped_values, keys, aggregate)
             labels = list(array._indexed_labels)
             labels[over_axis] = group_labels
             size = groups.select(
@@ -269,29 +318,11 @@ def _numpy_arguments(extra: Mapping[str, Any]) -> dict[str, Any]:
     return {"ddof": extra["correction"]} if "correction" in extra else {}
 
 
-def _with_nan(expression: nw.Expr, aggregate: nw.Expr) -> nw.Expr:
-    """The aggregate of the values, which is a `NaN` when a value is a `NaN`, as in NumPy.
-
-    The engines do not agree on how the minimum and the maximum treat a `NaN`, so the
-    sum is the `NaN` result. A sum is a `NaN` when a value is a `NaN`."""
-    return (
-        nw.when(expression.is_nan().any()).then(expression.sum()).otherwise(aggregate)
-    )
-
-
-def _minimum_with_nan(expression: nw.Expr) -> nw.Expr:
-    return _with_nan(expression, expression.min())
-
-
-def _maximum_with_nan(expression: nw.Expr) -> nw.Expr:
-    return _with_nan(expression, expression.max())
-
-
 sum_ = _generate_reduction(lambda: lambda e: e.sum(), np.sum, accepts_dtype=True)
 prod = _generate_reduction(lambda: "prod", np.prod, accepts_dtype=True)
 mean = _generate_reduction(lambda: lambda e: e.mean(), np.mean)
-min_ = _generate_reduction(lambda: _minimum_with_nan, np.min)
-max_ = _generate_reduction(lambda: _maximum_with_nan, np.max)
+min_ = _generate_reduction(lambda: NanAwareExtremum(largest=False), np.min)
+max_ = _generate_reduction(lambda: NanAwareExtremum(largest=True), np.max)
 std = _generate_reduction(
     lambda correction=0.0: lambda e: e.std(ddof=int(correction)),
     np.std,
@@ -341,11 +372,8 @@ def _generate_position_reduction(*, largest: bool):
         value = nw.col("value")
         # The target is the value at the position. A `NaN` is the target when there is
         # one, because NumPy returns the position of the first `NaN`.
-        target = _maximum_with_nan(value) if largest else _minimum_with_nan(value)
-        targets = (
-            array._values.group_by(*keys).agg(target.alias("__target"))
-            if keys
-            else array._values.select(target.alias("__target"))
+        targets = _aggregate_frame(
+            array._values, keys, NanAwareExtremum(largest=largest), "__target"
         )
         joined = (
             array._values.join(targets, on=keys, how="inner")
@@ -356,10 +384,10 @@ def _generate_position_reduction(*, largest: bool):
         chosen = joined.filter(
             (value == target_column) | (value.is_nan() & target_column.is_nan())
         )
-        position = nw.col(column).min().cast(INDEX_DTYPE).alias("value")
+        position = nw.col(column).min().alias("value")
         positions = (
             chosen.group_by(*keys).agg(position) if keys else chosen.select(position)
-        )
+        ).with_columns(nw.col("value").cast(INDEX_DTYPE))
         return _finish(array, positions, (axis,), keepdims)
 
     return reduction

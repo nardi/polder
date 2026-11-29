@@ -109,9 +109,16 @@ def matmul[ArrayT: AnyLazyFrameLabeledArray](left: ArrayT, right: ArrayT) -> Arr
     stack_columns = [f"__stack{position}" for position in range(n_stack)]
     dtype_left = numpy_dtype(aligned_left._values.collect_schema()["value"])
     dtype_right = numpy_dtype(aligned_right._values.collect_schema()["value"])
-    product = nw.col("value") * nw.col("value_right")
-    values = joined.group_by(*stack_columns, "__row", "__col").agg(
-        cast_like_numpy(product.sum(), np.matmul, dtype_left, dtype_right).alias(
+    # The product is a column before the sum, and the cast follows the sum. Some backends
+    # only support a plain aggregation of one column.
+    products = joined.with_columns(
+        (nw.col("value") * nw.col("value_right")).alias("__product")
+    )
+    values = products.group_by(*stack_columns, "__row", "__col").agg(
+        nw.col("__product").sum().alias("value")
+    )
+    values = values.with_columns(
+        cast_like_numpy(nw.col("value"), np.matmul, dtype_left, dtype_right).alias(
             "value"
         )
     )
@@ -229,25 +236,26 @@ def tensordot[ArrayT: AnyLazyFrameLabeledArray](
 
     dtype1 = numpy_dtype(x1._values.collect_schema()["value"])
     dtype2 = numpy_dtype(x2._values.collect_schema()["value"])
-    product = nw.col("value") * nw.col("value_right")
     keys = [names1[axis] for axis in kept1] + [names2[axis] for axis in kept2]
     result_names = [f"__index{position}" for position in range(len(keys))]
 
     def numpy_function(first: Any, second: Any) -> Any:
         return np.tensordot(first, second, axes=1)
 
+    # See `matmul` for the order of the product, the sum and the cast.
+    products = joined.with_columns(
+        (nw.col("value") * nw.col("value_right")).alias("__product")
+    )
     if contracted_names:
-        summed = cast_like_numpy(product.sum(), numpy_function, dtype1, dtype2)
+        summed = nw.col("__product").sum().alias("value")
         values = (
-            joined.group_by(*keys).agg(summed.alias("value"))
-            if keys
-            else joined.select(summed.alias("value"))
+            products.group_by(*keys).agg(summed) if keys else products.select(summed)
         )
     else:
-        values = joined.select(
-            *keys,
-            cast_like_numpy(product, numpy_function, dtype1, dtype2).alias("value"),
-        )
+        values = products.select(*keys, nw.col("__product").alias("value"))
+    values = values.with_columns(
+        cast_like_numpy(nw.col("value"), numpy_function, dtype1, dtype2).alias("value")
+    )
     values = values.select(
         *[
             nw.col(key).cast(INDEX_DTYPE).alias(name)

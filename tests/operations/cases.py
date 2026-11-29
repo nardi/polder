@@ -713,6 +713,13 @@ CASES: list[Case] = (
 )
 
 # Public names that have no entry in the table, each with the reason.
+LAZY_BACKEND_LIMITS: dict[str, tuple[str, ...]] = {
+    "pyarrow": ("cumulative_sum", "cumulative_prod", "diff"),
+}
+"""The lazy functions that raise `NotImplementedError` for a type of label frames, by the
+prefixes of the case names. Narwhals does not support a window function with partitions
+on PyArrow tables. A window function on one axis only (a one-dimensional array) works."""
+
 EXCLUDED: dict[str, str] = {
     "config": "A module with settings.",
     "exceptions": "A module with the error types.",
