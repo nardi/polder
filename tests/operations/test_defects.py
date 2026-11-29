@@ -266,21 +266,21 @@ def test_d20_numpy_scalar_operand(scalar_type, array_type, scalar_on_left):
     )
 
 
-# D21: NumPy functions raise errors and do not give wrong results.
-def test_d21_numpy_functions_raise():
+# D21: NumPy functions do not give wrong results. A call either runs the polder function
+# or raises an error.
+def test_d21_numpy_functions_do_not_give_wrong_results():
     array = _array(np.arange(4.0))
     with pytest.raises(TypeError):
         np.ones(4) * array
     with pytest.raises(TypeError):
         array * np.ones(4)
     with pytest.raises(TypeError):
-        np.sum(array)
-    with pytest.raises(TypeError):
-        np.sin(array)
-    with pytest.raises(TypeError):
         np.asarray(array)
     with pytest.raises(TypeError):
-        np.concatenate([array, array])
+        np.sort(array)
+    assert np.sum(array).values() == 6.0
+    np.testing.assert_allclose(np.sin(array).values(), np.sin(np.arange(4.0)))
+    assert np.concatenate([array, array]).ndim == 1
 
 
 def test_operator_functions_exist_for_each_operator():

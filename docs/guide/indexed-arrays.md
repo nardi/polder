@@ -29,7 +29,7 @@ An index with an integer array only creates a map. A second index with an intege
 combines the two maps into one map. The values are copied when the array needs them in
 order, for example in `compute` or in `numpy.asarray`.
 
-```python
+```{.python continuation}
 reordered = array[np.array([4, 0, 3])][np.array([2, 0])]
 reordered.has_pending_maps  # True
 reordered.compute()
