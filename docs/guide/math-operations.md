@@ -114,8 +114,8 @@ so shuffling the labels of the inner axis makes no difference to the result.
 !!! note "Lazy arrays"
 
     On [lazy arrays](lazy-arrays.md) the product joins the values on the contracted axis
-    and sums the products in a `group_by`. The function `tensordot` and the function
-    `vecdot` are not yet available for lazy arrays.
+    and sums the products in a `group_by`. The functions `tensordot` and `vecdot` work in
+    the same way. The data type of the result is the data type that NumPy returns.
 
 ## Equality of arrays
 

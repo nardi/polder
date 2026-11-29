@@ -14,9 +14,9 @@ backend's query engine optimize large computations.
 
 !!! note "Early development"
 
-    The lazy implementation is still being built out and does not yet support the whole
-    protocol. The places where a method is not yet available are called out below. For the
-    full feature set today, use the eager implementation.
+    The lazy implementation does not yet support the whole protocol. The
+    [limits](#limits) are listed below. For the full feature set, use the eager
+    implementation.
 
 ## Creating a lazy array
 
@@ -135,16 +135,41 @@ may only arise when the shape is extracted, not on the operation that produced i
 The checks of an operation are evaluated when the array is computed, also with this
 setting.
 
-## What is supported today
+## What is supported
 
-The lazy implementation supports decomposition (`values`, `labels`, `shape`),
+The lazy implementation supports the same functions as the eager implementation, with the
+exceptions in the next section. This includes decomposition (`values`, `labels`, `shape`),
 [indexing](indexing.md), equality checking with `equals`, the unary and binary
-[mathematical operations](math-operations.md), matrix multiplication with `@`, and
-[pivoting](pivoting.md). The data type of the result of an operation is the data type
-that NumPy returns. An array with zero dimensions is supported.
+[mathematical operations](math-operations.md), the reductions, the axis functions,
+`concat`, `stack`, `unstack`, `diff`, matrix products, and [pivoting](pivoting.md). The
+data type of the result of an operation is the data type that NumPy returns. An array with
+zero dimensions is supported.
 
 The method `equals` collects one time. It returns `False` without a collect when the
 arrays differ in their number of dimensions or in their label columns.
 
-The functions that are not in this list raise `NotImplementedError` on lazy arrays. If
-you need one, [convert](conversion.md) to the eager implementation first.
+The function `unstack` collects the shape before it returns, because it needs the number
+of arrays to return. It does not collect the values.
+
+## Limits
+
+These functions raise `NotImplementedError` on lazy arrays. If you need one,
+[convert](conversion.md) to the eager implementation first.
+
+- `nextafter` and `map_elementwise`, because they need an array library.
+- Functions on complex values, because the long format has one real column of values.
+- A function that has no Narwhals expression on a backend other than Polars and DuckDB. This
+  holds for `tan`, `atan2` and a few more. The error names the backend.
+
+Some results differ from the eager implementation in an edge case.
+
+- The Python argument `correction` of `std` and `var` is cast to an integer.
+- `copysign` does not use the sign of a negative zero.
+- DuckDB raises its own error for `tan` of an infinite value, and for `std` of values that
+  contain NaN.
+
+Some conditions depend on the values or the labels, so a lazy array cannot check them
+when you call the function. The error is raised when the array is computed instead. This holds
+for an index outside of an axis, a `squeeze` of an axis that does not have size 1, a
+`flip` or `roll` of an unlabeled axis with more than one entry, labels that do not align,
+and unlabeled axes that have different sizes in `concat` or `stack`.

@@ -80,7 +80,7 @@ write generic code:
   computation to be resolved as soon as the array values are converted to an eager form,
   for example when you call `array.values()`.
 - **Not every implementation supports everything yet.** The lazy implementation does not
-  yet implement the whole protocol. If your generic code uses a feature it lacks, you will
+  implement the whole protocol. If your generic code uses a feature it lacks, you will
   get a `NotImplementedError`. You can [convert](conversion.md) to the eager implementation
   to get the full feature set.
 
