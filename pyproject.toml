@@ -28,6 +28,9 @@ dev = [
     "ty==0.0.109",
     "array-api-strict>=2.6.1",
     "hypothesis>=6.170.24",
+    "pyarrow>=21.0.0",
+    "pandas>=2.3.0",
+    "duckdb>=1.5.0,<2",
     { include-group = "docs" },
 ]
 

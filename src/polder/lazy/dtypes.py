@@ -46,3 +46,29 @@ def narwhals_dtype(dtype: Any) -> Any:
         if numpy_type == np.dtype(candidate):
             return narwhals_type
     raise TypeError(f"The data type {numpy_type} has no data type in the DataFrame.")
+
+
+def result_dtype(function: Any, *operands: Any) -> np.dtype[Any]:
+    """Return the NumPy data type that a NumPy function gives for operands.
+
+    An operand is a NumPy data type or a Python scalar. The function runs on arrays without
+    entries, so it only decides the data type. The data type follows the promotion rules of
+    NumPy, in which a Python scalar takes the data type of the array. The lazy
+    implementation casts its values to this type, because the eager implementation returns
+    it."""
+    prepared = [
+        np.empty(0, dtype=operand) if isinstance(operand, np.dtype) else operand
+        for operand in operands
+    ]
+    return np.asarray(function(*prepared)).dtype
+
+
+def cast_like_numpy(expression: nw.Expr, function: Any, *operands: Any) -> nw.Expr:
+    """Cast an expression to the data type that a NumPy function gives for operands.
+
+    The expression is returned as it is when that data type has no data type in the
+    DataFrame, such as `float16`. The backend then uses its own result type."""
+    try:
+        return expression.cast(narwhals_dtype(result_dtype(function, *operands)))
+    except TypeError:
+        return expression

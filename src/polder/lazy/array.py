@@ -1,11 +1,12 @@
 from __future__ import annotations
 
+import dataclasses
 import math
 import operator
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import cached_property
-from types import ModuleType
+from types import EllipsisType, ModuleType
 from typing import Any, Self, cast, overload
 
 import narwhals as nw
@@ -17,8 +18,9 @@ import polder.operations.align as operation_align
 from polder.config import use_eager_evaluation_for_lazy_arrays
 from polder.lazy.align import align
 from polder.lazy.axes import swap_axes
+from polder.lazy.checks import raise_failed_checks
 from polder.lazy.dtypes import numpy_dtype
-from polder.lazy.frames import as_lazy
+from polder.lazy.frames import as_lazy, collect_frames, with_index
 from polder.lazy.pivot import pivot, unpivot
 from polder.numpy_protocol.mixin import NumpyProtocolMixin
 from polder.protocols.array import ArrayAxisIndices, AxisIndices, FrameLabeledArray
@@ -30,11 +32,41 @@ type AnyExternalFrame = nw.DataFrame[Any]
 
 def _create_index_df(shape: Sequence[int], frame_ns: ModuleType):
     n_dims = len(shape)
-    indices = np.indices(shape, dtype=np.uint32).reshape((n_dims), -1).T
+    if n_dims == 0:
+        # A frame without columns has no rows, so a placeholder column gives the one row.
+        return nw.from_dict({"__placeholder": [0]}, backend=frame_ns)
+    indices = np.indices(shape, dtype=np.int64).reshape((n_dims), -1).T
     return nw.from_numpy(
         indices,
         schema=[f"__index{i}" for i in range(n_dims)],
         backend=frame_ns,
+    )
+
+
+def _shape_from_frame(shape: nw.DataFrame[Any], n_dims: int) -> tuple[int, ...]:
+    """Read the shape from a collected shape frame.
+
+    Raises:
+        ValueError: If an axis has no size or more than one size. That happens when an
+            operation combined axes of different sizes."""
+    shape = shape.sort("axis")
+    axes = shape["axis"].to_list()
+    sizes = shape["size"].to_list()
+    if axes != list(range(n_dims)) or any(size is None for size in sizes):
+        raise ValueError("Array has invalid shape")
+    return tuple(sizes)
+
+
+def _shape_frame(shape: Sequence[int], frame_ns: ModuleType):
+    """Create the shape frame, with one row for each axis."""
+    n_dims = len(shape)
+    data = (
+        np.stack([np.arange(n_dims), np.array(shape)], axis=1)
+        if n_dims
+        else np.empty((0, 2), dtype=np.int64)
+    )
+    return nw.from_numpy(
+        data.astype(np.int64), schema=["axis", "size"], backend=frame_ns
     )
 
 
@@ -52,7 +84,8 @@ class LazyFrameLabeledArray[
     _values: InternalFrameT
     """The values for the array. These are stored in long format, with an
     index-column for each axis named `__index0`, `__index1`, etc. and a single
-    `value` column."""
+    `value` column. An array with zero dimensions has a placeholder column in the place
+    of the index columns."""
     _shape: InternalFrameT
     """The shape of the array. Because the values are lazily computed, this is a
     separate computation that guarantees the validity of the array. This is a
@@ -61,28 +94,55 @@ class LazyFrameLabeledArray[
     """The number of dimensions of the array."""
     _frame_ns: ModuleType
     """The native namespace used to construct Narwhals DataFrames."""
+    _checks: tuple[InternalFrameT, ...] = field(default=())
+    """The conditions that depend on data, which the methods that compute the array
+    evaluate. See `polder.lazy.checks`."""
+    _lazy_backend: Any = field(default=None)
+    """The backend of the lazy frames, or `None` for the backend of the label frames."""
+
+    def _replace(self, **changes: Any) -> Self:
+        """Return a copy with other values for some fields. An operation uses this so that
+        the fields that it does not change, such as the checks, stay in the result."""
+        return dataclasses.replace(self, **changes)
 
     @staticmethod
-    def maybe_lazy(frame: AnyExternalFrame) -> Any:
+    def maybe_lazy(frame: AnyExternalFrame, lazy_backend: Any = None) -> Any:
         """Return a lazy frame, or the unchanged frame when eager evaluation is
         configured. The result type depends on that runtime setting, so the return
-        type is `Any`."""
-        use_lazy_frames = not use_eager_evaluation_for_lazy_arrays()
+        type is `Any`.
 
-        if use_lazy_frames:
-            return frame.lazy()
-        return frame
+        Args:
+            frame: The frame to convert.
+            lazy_backend: The backend of the lazy frame, as `frame.lazy(backend=...)`
+                accepts it. `None` keeps the backend of the frame."""
+        if use_eager_evaluation_for_lazy_arrays():
+            return frame
+        return (
+            frame.lazy() if lazy_backend is None else frame.lazy(backend=lazy_backend)
+        )
+
+    def _lazy(self, frame: AnyExternalFrame) -> Any:
+        """Convert a new frame to a lazy frame of the backend of this array."""
+        return self.maybe_lazy(frame, self._lazy_backend)
 
     @classmethod
     def from_values_and_labels(
-        cls, values: ValueArray, labels: Sequence[ExternalFrameT | None]
+        cls,
+        values: ValueArray,
+        labels: Sequence[ExternalFrameT | None],
+        *,
+        lazy_backend: Any = None,
     ) -> LazyFrameLabeledArray[ExternalFrameT, Any]:
         """Construct a lazy array from a value array and one label frame per axis.
 
         The values are converted to NumPy and stored in long format, with one row per
         element. Complex-valued arrays are not supported. Prefer the
         `from_values_and_labels` function in the top-level package, passing
-        `implementation=LAZY`, over constructing this class directly."""
+        `implementation=LAZY`, over constructing this class directly.
+
+        The frames are created with the backend of the label frames and then converted with
+        `lazy(backend=lazy_backend)`, so a backend that only has lazy frames can be
+        selected."""
         frame_ns = next(
             (df.implementation for df in labels if df is not None),
             nw.Implementation.POLARS,
@@ -96,35 +156,37 @@ class LazyFrameLabeledArray[
             )
 
         n_dims = len(values.shape)
-
-        shape_frame = cls.maybe_lazy(
-            nw.from_numpy(
-                np.stack([np.arange(n_dims), np.array(values.shape)], axis=1),
-                schema=["axis", "size"],
-                backend=frame_ns,
-            )
-        )
-
+        shape_frame = cls.maybe_lazy(_shape_frame(values.shape, frame_ns), lazy_backend)
         values_frame = cls.maybe_lazy(
             _create_index_df(values.shape, frame_ns).with_columns(
                 value=values.reshape((-1,))
-            )
+            ),
+            lazy_backend,
         )
-
         indexed_labels = tuple(
-            cls.maybe_lazy(axis_labels.with_row_index("__index"))
+            cls.maybe_lazy(with_index(axis_labels, "__index"), lazy_backend)
             if axis_labels is not None
             else None
             for axis_labels in labels
         )
 
         return LazyFrameLabeledArray(
-            indexed_labels, values_frame, shape_frame, n_dims, frame_ns
+            indexed_labels,
+            values_frame,
+            shape_frame,
+            n_dims,
+            frame_ns,
+            (),
+            lazy_backend,
         )
 
     @classmethod
     def from_frame(
-        cls, frame: ExternalFrameT, *, value_column: str = "value"
+        cls,
+        frame: ExternalFrameT,
+        *,
+        value_column: str = "value",
+        lazy_backend: Any = None,
     ) -> LazyFrameLabeledArray[ExternalFrameT, Any]:
         """Construct a one-dimensional lazy array from a single frame in long format.
 
@@ -135,51 +197,107 @@ class LazyFrameLabeledArray[
 
         # An array created from a frame will always be 1-dimensional.
         n_dims = 1
-        shape = cls.maybe_lazy(
-            nw.from_dict({"axis": [0], "size": [len(frame)]}, backend=frame_ns)
-        )
+        shape = cls.maybe_lazy(_shape_frame((len(frame),), frame_ns), lazy_backend)
 
         # Split the frame into labels and values, addding an index to each.
         labels = (
             cls.maybe_lazy(
-                frame.select(nw.exclude(value_column)).with_row_index("__index")
+                with_index(frame.select(nw.exclude(value_column)), "__index"),
+                lazy_backend,
             ),
         )
         values = cls.maybe_lazy(
-            frame
-            .select(value_column)
-            .rename({value_column: "value"})
-            .with_row_index("__index0")
+            with_index(
+                frame.select(value_column).rename({value_column: "value"}), "__index0"
+            ),
+            lazy_backend,
         )
 
-        return LazyFrameLabeledArray(labels, values, shape, n_dims, frame_ns)
+        return LazyFrameLabeledArray(
+            labels, values, shape, n_dims, frame_ns, (), lazy_backend
+        )
+
+    @cached_property
+    def _validated(self) -> bool:
+        """Evaluate the checks of the array one time. The result is `True` when they
+        passed, and the first failed check raises its error."""
+        raise_failed_checks(self._checks)
+        return True
 
     @indexermethod
     def values(self, *indices: ArrayAxisIndices[np.ndarray]) -> np.ndarray:
         """Resolve the lazy computation and return the values as a NumPy array.
 
-        The backing frames are collected and reshaped into an array of the array's shape,
-        regardless of the underlying DataFrame backend. This is where pending lazy work is
-        actually performed."""
-        value_index = _create_index_df(self.shape(), self._frame_ns)
-        index_columns = value_index.columns
-        indexed_values = (
-            value_index
-            .lazy()
-            .join(as_lazy(self._values), on=index_columns, how="left")
-            .sort(index_columns)
-            .collect()
-        )
+        The value frame is collected with the flat position of each entry. The positions
+        and the values are placed in an array of the shape of the array, regardless of the
+        underlying DataFrame backend. A subscript, as in `array.values[0]`, filters the
+        value frame on the selected positions before the collect, so only the selected
+        entries are collected. A subscript has at most one array as index. This is where
+        pending lazy work is actually performed."""
+        return self._collect_values(indices)
 
-        if indexed_values.select(nw.col("value").is_null().any()).item():
+    def _collect_values(self, indices: tuple[Any, ...]) -> np.ndarray:
+        """Collect the values, with the entries that `indices` select.
+
+        Without an index, the value frame and the shape frame are collected together."""
+        self._validated
+        if self._n_dims == 0:
+            collected_values, _ = collect_frames([self._values, self._shape])
+            return collected_values["value"].to_numpy().reshape(())
+
+        index_columns = [f"__index{axis}" for axis in range(self._n_dims)]
+        selection = None
+        if indices:
+            shape = tuple(self.shape())
+            selection = _Selection.create(indices, shape)
+            if selection is None:
+                # An index that the filter does not support selects from the whole array.
+                return self._collect_values(())[indices]
+            frame = as_lazy(self._values)
+            for axis, positions in enumerate(selection.positions):
+                if positions is not None:
+                    frame = frame.filter(
+                        nw.col(index_columns[axis]).is_in(positions.tolist())
+                    )
+            collected = frame.select(*index_columns, "value").collect()
+            selected_shape = selection.selected_shape(shape)
+        else:
+            collected, collected_shape = collect_frames([
+                as_lazy(self._values).select(*index_columns, "value"),
+                self._shape,
+            ])
+            shape = selected_shape = _shape_from_frame(collected_shape, self._n_dims)
+
+        flat = np.zeros(len(collected), dtype=np.int64)
+        stride = 1
+        for axis in reversed(range(self._n_dims)):
+            index = collected[index_columns[axis]].to_numpy().astype(np.int64)
+            if selection is not None and selection.positions[axis] is not None:
+                # Translate the positions in the array to the positions in the selection.
+                lookup = np.full(shape[axis], -1, dtype=np.int64)
+                lookup[selection.positions[axis]] = np.arange(selected_shape[axis])
+                index = lookup[index]
+            if len(index) and (index.min() < 0 or index.max() >= selected_shape[axis]):
+                raise ValueError("Array has indices outside of its shape")
+            flat += index * stride
+            stride *= selected_shape[axis]
+
+        entries = collected["value"]
+        total = math.prod(selected_shape)
+        # An entry is missing when no row has its position, and a null value is a missing
+        # entry too. A position that more than one row has is a repeated entry.
+        counts = np.bincount(flat, minlength=total)
+        if (
+            len(collected) != total
+            or entries.is_null().any()
+            or (len(counts) and counts.max() > 1)
+        ):
             raise ValueError("Array has indices for which no value is stored")
-
-        values = indexed_values["value"].to_numpy().reshape(self.shape())
-
-        # TODO: filter on indices before converting to array.
-        values = values[indices or ...]
-
-        return values
+        numpy_entries = entries.to_numpy()
+        values = np.empty(total, dtype=numpy_entries.dtype)
+        values[flat] = numpy_entries
+        values = values.reshape(selected_shape)
+        return selection.apply(values) if selection is not None else values
 
     @overload
     def labels(self, axis: int) -> ExternalFrameT | None: ...
@@ -194,6 +312,7 @@ class LazyFrameLabeledArray[
 
         The internal ordering column is dropped and the frames are collected into the
         external DataFrame backend before being returned."""
+        self._validated
         if axis is None:
             axis = slice(None)
 
@@ -228,34 +347,14 @@ class LazyFrameLabeledArray[
 
         Resolving the shape forces the separate shape computation, which also validates
         that the array is well formed."""
+        self._validated
         return self._evaluated_shape
 
     @cached_property
     def _evaluated_shape(self) -> Sequence[int]:
-        axes = nw.from_numpy(
-            np.arange(self._n_dims, dtype=int)[:, None],
-            schema=["axis"],
-            backend=self._frame_ns,
-        )
-        shape = (
-            axes
-            .lazy()
-            .join(as_lazy(self._shape), on="axis", how="left")
-            .sort("axis")
-            .collect()
-        )
-
-        is_valid_shape = (
-            len(shape) == len(axes)
-            and not shape.select(
-                nw.any_horizontal(nw.col("size").is_null().any(), ignore_nulls=True)
-            ).item()
-        )
-
-        if not is_valid_shape:
-            raise ValueError("Array has invalid shape")
-
-        return tuple(shape["size"])
+        if self._n_dims == 0:
+            return ()
+        return _shape_from_frame(as_lazy(self._shape).collect(), self._n_dims)
 
     @property
     def ndim(self) -> int:
@@ -327,18 +426,24 @@ class LazyFrameLabeledArray[
 
     def collect(self) -> Self:
         """Collect all LazyFrames backing this lazy array, resolving any lazy
-        computations, and store the results in a new lazy array."""
+        computations, and store the results in a new lazy array.
 
-        collect_frame = lambda frame: cast(
-            InternalFrameT, self.maybe_lazy(frame.lazy().collect())
+        The frames are collected together when the backend can share the common parts of
+        their plans. The checks of the array are evaluated first, so a failed check raises
+        its error here, and the result has no checks."""
+        self._validated
+        labeled = [frame for frame in self._indexed_labels if frame is not None]
+        collected = iter(collect_frames([*labeled, self._values, self._shape]))
+        indexed_labels = tuple(
+            self.maybe_lazy(next(collected), self._lazy_backend)
+            if frame is not None
+            else None
+            for frame in self._indexed_labels
         )
-
-        return type(self)(
-            tuple(map(collect_frame, self._indexed_labels)),
-            collect_frame(self._values),
-            collect_frame(self._shape),
-            self._n_dims,
-            self._frame_ns,
+        values = self.maybe_lazy(next(collected), self._lazy_backend)
+        shape = self.maybe_lazy(next(collected), self._lazy_backend)
+        return self._replace(
+            _indexed_labels=indexed_labels, _values=values, _shape=shape, _checks=()
         )
 
     pivot = pivot
@@ -478,3 +583,83 @@ type AnyLazyFrameLabeledArray = LazyFrameLabeledArray[Any, Any]
 unary.register_operations(LazyFrameLabeledArray)
 binary.register_operations(LazyFrameLabeledArray)
 operation_align.register(LazyFrameLabeledArray, align)
+
+
+@dataclass(frozen=True)
+class _Selection:
+    """The entries that an index of `values[...]` selects.
+
+    An axis with positions is filtered, and the other axes stay as they are. The index
+    supports integers, slices, one one-dimensional integer or boolean array, `None` and
+    `...`. An array is orthogonal, and it must not repeat a position."""
+
+    positions: list[np.ndarray | None]
+    """The selected positions along each axis, in the order of the result, or `None` for
+    an axis that is not filtered."""
+    removed: list[int]
+    """The axes that an integer index removes."""
+    inserted: list[int]
+    """The positions of the axes that `None` inserts in the result."""
+
+    @staticmethod
+    def create(indices: tuple[Any, ...], shape: tuple[int, ...]) -> _Selection | None:
+        """Create the selection, or return `None` when the index is not supported."""
+        n_axes = len(shape)
+        entries = list(indices)
+        if sum(entry is Ellipsis for entry in entries) > 1:
+            return None
+        consumed = sum(1 for e in entries if e is not None and e is not Ellipsis)
+        if Ellipsis in [e for e in entries if isinstance(e, EllipsisType)]:
+            at = next(i for i, e in enumerate(entries) if e is Ellipsis)
+            entries[at : at + 1] = [slice(None)] * (n_axes - consumed)
+        positions: list[np.ndarray | None] = [None] * n_axes
+        removed: list[int] = []
+        inserted: list[int] = []
+        axis = 0
+        output_axis = 0
+        n_arrays = 0
+        for entry in entries:
+            if entry is None:
+                inserted.append(output_axis)
+                output_axis += 1
+                continue
+            if axis >= n_axes:
+                return None
+            if isinstance(entry, (int, np.integer)):
+                position = int(entry)
+                if not -shape[axis] <= position < shape[axis]:
+                    return None
+                positions[axis] = np.array([position % shape[axis]])
+                removed.append(axis)
+            elif isinstance(entry, slice):
+                if entry != slice(None):
+                    positions[axis] = np.arange(shape[axis])[entry]
+                output_axis += 1
+            else:
+                array = np.asarray(entry)
+                n_arrays += 1
+                if array.ndim != 1 or n_arrays > 1:
+                    return None
+                selected = np.arange(shape[axis])[array]
+                if len(np.unique(selected)) != len(selected):
+                    return None
+                positions[axis] = selected
+                output_axis += 1
+            axis += 1
+        return _Selection(positions, removed, inserted)
+
+    def selected_shape(self, shape: tuple[int, ...]) -> tuple[int, ...]:
+        """The shape of the selected entries before the axes are removed or inserted."""
+        return tuple(
+            len(positions) if positions is not None else size
+            for positions, size in zip(self.positions, shape, strict=True)
+        )
+
+    def apply(self, selected: np.ndarray) -> np.ndarray:
+        """Remove the axes of integer indices and insert the axes of `None`."""
+        result = selected.reshape([
+            size for axis, size in enumerate(selected.shape) if axis not in self.removed
+        ])
+        for output_axis in self.inserted:
+            result = np.expand_dims(result, output_axis)
+        return result

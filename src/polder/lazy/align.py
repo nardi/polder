@@ -6,6 +6,8 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 import narwhals as nw
 
 from polder.exceptions import LabelAlignmentError
+from polder.lazy.checks import deferred_check, merge_checks
+from polder.lazy.frames import as_lazy
 from polder.utils.orderedset import orderedset
 
 if TYPE_CHECKING:
@@ -23,14 +25,21 @@ class AlignmentResults[FrameT: (nw.DataFrame[Any], nw.LazyFrame[Any])](NamedTupl
     """Contains a two-column frame (`__old_index` and `__index`) that shows how
     the values should be reordered for each axis. `None` means no reordering is
     necessary."""
+    checks: tuple[nw.LazyFrame[Any], ...]
+    """The conditions that must hold for the labels to align. See `polder.lazy.checks`."""
 
 
 def _align_labels[FrameT: (nw.DataFrame[Any], nw.LazyFrame[Any])](
-    label_frames: Sequence[FrameT],
+    label_frames: Sequence[FrameT], axis: int, *, check_only: bool
 ) -> AlignmentResults[FrameT]:
+    """Align the label frames of one axis.
+
+    The first frame is the reference. A frame that is the same object as the reference
+    needs no join and no check. With `check_only`, no frame is reordered and a check
+    states that each frame has the order of the reference."""
     # If there is only one frame, nothing to do.
     if len(label_frames) == 1:
-        return AlignmentResults(tuple(label_frames[:1]), (None,))
+        return AlignmentResults(tuple(label_frames[:1]), (None,), ())
 
     # Determine label columns per label frame.
     all_label_columns = frozenset(
@@ -48,22 +57,94 @@ def _align_labels[FrameT: (nw.DataFrame[Any], nw.LazyFrame[Any])](
 
     if not label_columns:
         # No columns, so no need to do any alignment.
-        return AlignmentResults(tuple(label_frames), (None,) * len(label_frames))
+        return AlignmentResults(tuple(label_frames), (None,) * len(label_frames), ())
 
-    # The set of aligned labels is given by the first frame.
-    labels: list[FrameT] = [label_frames[0].select("__index", *label_columns)]
+    # The first frame gives the aligned labels. When the check passes, each frame has the rows of the reference with the index of
+    # the reference. The result then uses the reference object for each array, so that
+    # a later operation on the result sees the same label objects.
+    reference_labels = label_frames[0]
+    labels: list[FrameT] = [reference_labels]
     value_index_mappings: list[FrameT | None] = [None]
-    # Then, each subsequent frame can deduce an index mapping by joining onto
-    # this frame.
-    reference_labels = labels[0]
+    checks: list[nw.LazyFrame[Any]] = []
+    reference_checked = False
     for other_label_frame in label_frames[1:]:
-        new_label_frame = other_label_frame.rename({"__index": "__old_index"}).join(
-            reference_labels, on=label_columns, how="left"
-        )
-        labels.append(new_label_frame.select("__index", *label_columns))
-        value_index_mappings.append(new_label_frame.select("__old_index", "__index"))
+        labels.append(reference_labels)
+        if other_label_frame is reference_labels:
+            value_index_mappings.append(None)
+            continue
 
-    return AlignmentResults(tuple(labels), tuple(value_index_mappings))
+        renamed = other_label_frame.rename({"__index": "__old_index"})
+        joined = renamed.join(reference_labels, on=label_columns, how="left")
+        if check_only:
+            value_index_mappings.append(None)
+            checks.append(
+                deferred_check(
+                    joined.filter(
+                        nw.col("__index").is_null()
+                        | (nw.col("__index") != nw.col("__old_index"))
+                    ),
+                    nw.len() == 0,
+                    f"Cannot combine arrays with unaligned labels on axis {axis}, because "
+                    "the rows are in a different order or are different.",
+                )
+            )
+            continue
+
+        value_index_mappings.append(joined.select("__old_index", "__index"))
+        different_rows = (
+            f"Cannot align labels on axis {axis}, because they have different rows."
+        )
+        # Each row of the other frame must exist in the reference, and the other way
+        # around. Together with equal row counts and unique reference rows, the frames
+        # then contain the same rows.
+        checks.append(
+            deferred_check(
+                renamed.join(reference_labels, on=label_columns, how="anti"),
+                nw.len() == 0,
+                different_rows,
+            )
+        )
+        checks.append(
+            deferred_check(
+                reference_labels.join(other_label_frame, on=label_columns, how="anti"),
+                nw.len() == 0,
+                different_rows,
+            )
+        )
+        checks.append(_row_count_check(reference_labels, other_label_frame, axis))
+        if not reference_checked:
+            reference_checked = True
+            checks.append(
+                deferred_check(
+                    as_lazy(reference_labels)
+                    .group_by(*label_columns)
+                    .agg(nw.len().alias("__count"))
+                    .filter(nw.col("__count") > 1),
+                    nw.len() == 0,
+                    f"Cannot align labels on axis {axis}, because they have duplicate rows.",
+                    kind="duplicate",
+                )
+            )
+
+    return AlignmentResults(tuple(labels), tuple(value_index_mappings), tuple(checks))
+
+
+def _row_count_check(
+    first: nw.DataFrame[Any] | nw.LazyFrame[Any],
+    second: nw.DataFrame[Any] | nw.LazyFrame[Any],
+    axis: int,
+) -> nw.LazyFrame[Any]:
+    """Create a check that two label frames have the same number of rows."""
+    counts = (
+        as_lazy(first)
+        .select(nw.len().alias("first"))
+        .join(as_lazy(second).select(nw.len().alias("second")), how="cross")
+    )
+    return deferred_check(
+        counts,
+        (nw.col("first") == nw.col("second")).all(),
+        f"Cannot align labels on axis {axis}, because they have different row counts.",
+    )
 
 
 def align[
@@ -74,10 +155,12 @@ def align[
     axes: Iterable[AxisNumbers] | None = None,
     check_only: bool = False,
 ) -> tuple[LazyFrameLabeledArray[ExternalFrameT, InternalFrameT], ...]:
-    """Alignment for lazy arrays. Note that for lazy arrays, there is no way to
-    check the alignment other than to attempt it and observe it failing when
-    executed, so `check_only` has no effect and alignment is always
-    performed."""
+    """Alignment for lazy arrays.
+
+    A mismatch of the label rows depends on data, so it cannot raise here. The result
+    has a check instead, and the methods that compute the array raise its error. See
+    `polder.lazy.checks`. With `check_only`, the arrays are not reordered, and a check
+    states that the label rows are in the same order."""
     if not arrays:
         return ()
 
@@ -94,6 +177,7 @@ def align[
     all_labels = [list(arr._indexed_labels) for arr in arrays]
     all_values = [arr._values for arr in arrays]
     all_shapes = [arr._shape for arr in arrays]
+    new_checks: list[nw.LazyFrame[Any]] = []
 
     # If no axes are provided, align on all axes.
     if axes is None:
@@ -130,9 +214,11 @@ def align[
 
         if alignable_label_frames:
             # Align the label frames and get reindexing information.
-            aligned_labels, value_index_mappings = _align_labels(
-                tuple(alignable_label_frames)
+            axis_label = alignable_label_frame_positions[0][1]
+            aligned_labels, value_index_mappings, axis_checks = _align_labels(
+                tuple(alignable_label_frames), axis_label, check_only=check_only
             )
+            new_checks.extend(axis_checks)
 
             # Replace the original labels with the aligned ones and reindex
             # the values.
@@ -177,13 +263,13 @@ def align[
                     ],
                 ).unique()
 
+    # The new checks are in each result, because the arrays are valid together.
     return tuple(
-        type(original_array)(
-            tuple(array_labels),
-            array_values,
-            array_shape,
-            original_array._n_dims,
-            original_array._frame_ns,
+        original_array._replace(
+            _indexed_labels=tuple(array_labels),
+            _values=array_values,
+            _shape=array_shape,
+            _checks=merge_checks(original_array._checks, new_checks),
         )
         for original_array, array_labels, array_values, array_shape in zip(
             arrays, all_labels, all_values, all_shapes, strict=True

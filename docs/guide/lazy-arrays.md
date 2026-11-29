@@ -68,6 +68,19 @@ backend is the whole point. An array created this way is always one-dimensional.
 higher-dimensional array, use `from_values_and_labels`, or reshape with
 [Pivoting](pivoting.md).
 
+### Lazy engine
+
+By default, the lazy frames have the lazy type of the backend of the label frames. For
+example, Polars label frames give Polars LazyFrames. Pass `lazy_backend` to
+`from_values_and_labels`, `from_frame` or `convert` to select another engine, such as
+`"duckdb"`. The `labels` method still returns frames of the original backend.
+
+```{.python continuation}
+array = pld.from_values_and_labels(
+    values, labels, implementation=pld.LAZY, lazy_backend="duckdb"
+)
+```
+
 ## Resolving lazy computations
 
 Because the implementation is lazy, an operation does not necessarily do any work when you
@@ -88,6 +101,13 @@ If you only require a subset of the values, you can also using indexing syntax o
 ```{.python continuation}
 last_value = result.values[-1]   # only needs the final value, may skip calculating the others
 ```
+
+`values()` collects the value frame and the shape frame together. An operation on arrays
+with different label rows cannot raise an error when you call it, because the check
+needs the data. The result stores the check instead. The methods `values`, `labels`,
+`shape` and `collect` evaluate the stored checks and raise `LabelAlignmentError` or
+`DuplicateLabelError`. If `config.auto_align` is `False`, the check states that the
+labels have the same order, and the operation does not reorder the arrays.
 
 You can also force the underlying frames to be collected without leaving the lazy
 implementation, using `collect`. This resolves the pending computations and stores the
@@ -112,11 +132,15 @@ with pld.config.use_eager_evaluation_for_lazy_arrays(True):
 
 Note that some errors will still only surface lazily. For example, an invalid-shape error
 may only arise when the shape is extracted, not on the operation that produced it.
+The checks of an operation are evaluated when the array is computed, also with this
+setting.
 
 ## What is supported today
 
 The lazy implementation supports decomposition (`values`, `labels`, `shape`), the unary and
-binary [mathematical operations](math-operations.md), and [pivoting](pivoting.md).
+binary [mathematical operations](math-operations.md), and [pivoting](pivoting.md). The
+data type of the result of an operation is the data type that NumPy returns. An array
+with zero dimensions is supported.
 
 The following protocol members currently raise `NotImplementedError` on lazy arrays:
 
